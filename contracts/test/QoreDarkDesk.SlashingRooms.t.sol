@@ -105,6 +105,11 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         desk.registerDeskPqcKey(makerPubKey);
         vm.stopPrank();
 
+        vm.startPrank(taker);
+        fEth.approve(address(desk), 30 ether);
+        desk.deposit(address(fEth), 30 ether);
+        vm.stopPrank();
+
         QoreDarkDesk.Quote memory quoteA = _quote(taker, 50_000e6, 10 ether, 1, 9);
         bytes32 qHash = desk.quoteHash(quoteA);
         bytes memory sigA = mockVerify.signMock(makerPubKey, qHash);
@@ -114,15 +119,16 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         desk.withdrawTo(address(fUsd), vaultAmount, maker);
         assertFalse(desk.groupConsumed(maker, 9));
 
-        // 500 bps of 50_000 fUSD = 2_500 fUSD, capped at available bond 1_000 fUSD
+        // 500 bps of 50_000 fUSD = 2_500 fUSD, capped at available bond 1_000 fUSD (split 50/50 taker & feeRecipient)
         vm.expectEmit(true, true, true, true);
-        emit QoreDarkDesk.MakerSlashed(qHash, maker, taker, address(fUsd), bondAmount);
+        emit QoreDarkDesk.MakerSlashed(qHash, maker, taker, address(fUsd), bondAmount, 500e6, 500e6);
         vm.prank(taker);
         uint256 slashed = desk.slashMakerDefault(quoteA, sigA, makerPubKey);
 
         assertEq(slashed, bondAmount);
         assertEq(desk.makerBonds(maker, address(fUsd)), 0);
-        assertEq(desk.balances(taker, address(fUsd)), bondAmount);
+        assertEq(desk.balances(taker, address(fUsd)), 500e6);
+        assertEq(desk.balances(feeCollector, address(fUsd)), 500e6);
         assertTrue(desk.usedNonces(maker, 1));
 
         // Replay slash reverts NonceAlreadyUsed
@@ -154,7 +160,67 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         uint256 nativeSlashed = desk.slashMakerDefault(nativeQuote, nativeSig, makerPubKey);
         assertEq(nativeSlashed, 1 ether); // 5% of 20 QOR = 1 QOR
         assertEq(desk.makerBonds(maker, address(0)), 4 ether);
-        assertEq(desk.balances(taker, address(0)), 1 ether);
+        assertEq(desk.balances(taker, address(0)), 0.5 ether);
+        assertEq(desk.balances(feeCollector, address(0)), 0.5 ether);
+    }
+
+    function test_SelfQuoteRevertsInFillAndSlash() public {
+        vm.startPrank(maker);
+        fUsd.approve(address(desk), 100_000e6);
+        fEth.mint(maker, 20 ether);
+        fEth.approve(address(desk), 20 ether);
+        desk.deposit(address(fUsd), 50_000e6);
+        desk.deposit(address(fEth), 20 ether);
+        desk.postMakerBond(address(fUsd), 1_000e6);
+        desk.registerDeskPqcKey(makerPubKey);
+        vm.stopPrank();
+
+        QoreDarkDesk.Quote memory selfQuote = QoreDarkDesk.Quote({
+            rfqId: keccak256("rfq-self"),
+            roomId: 0,
+            roomEpoch: 0,
+            maker: maker,
+            taker: maker,
+            makerToken: address(fUsd),
+            makerAmount: 50_000e6,
+            takerToken: address(fEth),
+            takerAmount: 10 ether,
+            deadline: uint64(block.timestamp + 120),
+            nonce: 1,
+            inventoryGroupId: 11
+        });
+        bytes memory selfSig = mockVerify.signMock(makerPubKey, desk.quoteHash(selfQuote));
+
+        vm.startPrank(maker);
+        vm.expectRevert(QoreDarkDesk.InvalidParty.selector);
+        desk.fillQuote(selfQuote, selfSig, makerPubKey, keccak256("audit-self"));
+
+        desk.withdrawTo(address(fUsd), 50_000e6, maker);
+        vm.expectRevert(QoreDarkDesk.InvalidParty.selector);
+        desk.slashMakerDefault(selfQuote, selfSig, makerPubKey);
+        vm.stopPrank();
+
+        assertEq(desk.makerBonds(maker, address(fUsd)), 1_000e6);
+    }
+
+    function test_UnfundedSybilTakerCannotSlash() public {
+        address sybilTaker = makeAddr("sybilTaker");
+
+        vm.startPrank(maker);
+        fUsd.approve(address(desk), 1_000e6);
+        desk.postMakerBond(address(fUsd), 1_000e6);
+        desk.registerDeskPqcKey(makerPubKey);
+        vm.stopPrank();
+
+        QoreDarkDesk.Quote memory quote = _quote(sybilTaker, 20_000e6, 5 ether, 1, 14);
+        bytes memory sig = mockVerify.signMock(makerPubKey, desk.quoteHash(quote));
+
+        // Unfunded Sybil wallet cannot slash Maker bond to bypass 360s cooldown
+        vm.prank(sybilTaker);
+        vm.expectRevert(QoreDarkDesk.InsufficientBalance.selector);
+        desk.slashMakerDefault(quote, sig, makerPubKey);
+
+        assertEq(desk.makerBonds(maker, address(fUsd)), 1_000e6);
     }
 
     function test_MakerCannotEvadeSlashingByRotatingDeskKey() public {
@@ -200,7 +266,8 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         vm.prank(taker);
         uint256 slashed = desk.slashMakerDefault(quote, sigOldKey, makerPubKey);
         assertEq(slashed, 1_000e6);
-        assertEq(desk.balances(taker, address(fUsd)), 1_000e6);
+        assertEq(desk.balances(taker, address(fUsd)), 500e6);
+        assertEq(desk.balances(feeCollector, address(fUsd)), 500e6);
 
         // After cooldown expires (> 360s), maker may rotate again and old key is no longer accepted for slash
         vm.warp(block.timestamp + desk.BOND_WITHDRAW_COOLDOWN() + 1);
@@ -223,6 +290,14 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         desk.postMakerBond(address(fUsd), bondAmount);
         desk.deposit(address(fUsd), vaultAmount);
         desk.registerDeskPqcKey(makerPubKey);
+        vm.stopPrank();
+
+        fUsd.mint(taker, 1_000e6);
+        vm.startPrank(taker);
+        fEth.approve(address(desk), 10 ether);
+        desk.deposit(address(fEth), 10 ether);
+        fUsd.approve(address(desk), 1_000e6);
+        desk.deposit(address(fUsd), 1_000e6);
         vm.stopPrank();
 
         QoreDarkDesk.Quote memory quote = _quote(taker, 50_000e6, 10 ether, 1, 3);
@@ -301,10 +376,13 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         desk.executeBondWithdrawal(address(fUsd));
 
         // Maker gets slashed for 5% of 16_000 fUSD = 800 fUSD during cooldown!
+        vm.startPrank(taker);
+        fEth.approve(address(desk), 3 ether);
+        desk.deposit(address(fEth), 3 ether);
         QoreDarkDesk.Quote memory quote = _quote(taker, 16_000e6, 3 ether, 1, 15);
         bytes memory sig = mockVerify.signMock(makerPubKey, desk.quoteHash(quote));
-        vm.prank(taker);
         uint256 slashed = desk.slashMakerDefault(quote, sig, makerPubKey);
+        vm.stopPrank();
         assertEq(slashed, 800e6);
 
         // Pending withdrawal amount was clamped to remaining 1_200 fUSD
@@ -439,18 +517,77 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         vm.expectRevert(QoreDarkDesk.NotRoomMember.selector);
         desk.fillQuote(revokedMakerQ, revokedMakerSig, makerPubKey, keccak256("audit-revoked"));
 
-        // Re-add maker and verify slashMakerDefault also enforces Institutional Room epoch & PQC status
+        // Re-add maker and verify slashMakerDefault rejects epoch 0 / future epoch and missing taker PQC key
         vm.prank(roomAdmin);
         desk.setRoomMember(roomId, maker, true);
 
+        QoreDarkDesk.Quote memory zeroEpochQ = _quoteInRoom(roomId, 0, 5, 25);
+        bytes memory zeroEpochSig = mockVerify.signMock(makerPubKey, desk.quoteHash(zeroEpochQ));
         vm.prank(taker);
         vm.expectRevert(QoreDarkDesk.StaleRoomEpoch.selector);
-        desk.slashMakerDefault(staleEpochQ, staleEpochSig, makerPubKey);
+        desk.slashMakerDefault(zeroEpochQ, zeroEpochSig, makerPubKey);
+
+        QoreDarkDesk.Quote memory futureEpochQ = _quoteInRoom(roomId, 4, 6, 26);
+        bytes memory futureEpochSig = mockVerify.signMock(makerPubKey, desk.quoteHash(futureEpochQ));
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.StaleRoomEpoch.selector);
+        desk.slashMakerDefault(futureEpochQ, futureEpochSig, makerPubKey);
 
         mockKeyStatus.setKeyStatus(taker, false, 0, "", false);
         vm.prank(taker);
         vm.expectRevert(QoreDarkDesk.PqcKeyNotRegistered.selector);
         desk.slashMakerDefault(revokedMakerQ, revokedMakerSig, makerPubKey);
+    }
+
+    function test_RevokingDefaultingMakerInInstitutionalRoomDoesNotShieldFromSlash() public {
+        address[] memory members = new address[](2);
+        members[0] = maker;
+        members[1] = taker;
+
+        vm.prank(roomAdmin);
+        uint256 roomId = desk.createRoom(true, keccak256("auditor-ml-kem-1024-v1"), members);
+
+        mockKeyStatus.setKeyStatus(maker, true, 1, makerPubKey, true);
+        mockKeyStatus.setKeyStatus(taker, true, 1, takerPubKey, true);
+
+        vm.startPrank(maker);
+        fUsd.approve(address(desk), 27_000e6);
+        desk.postMakerBond(address(fUsd), 2_000e6);
+        desk.deposit(address(fUsd), 25_000e6);
+        desk.registerDeskPqcKey(makerPubKey);
+        vm.stopPrank();
+
+        vm.startPrank(taker);
+        fEth.approve(address(desk), 10 ether);
+        desk.deposit(address(fEth), 10 ether);
+        vm.stopPrank();
+
+        // Maker signs quote in epoch 1, then pulls liquidity AND gets kicked / drops 0x...0a02 registration
+        QoreDarkDesk.Quote memory q = _quoteInRoom(roomId, 1, 1, 50);
+        bytes memory sig = mockVerify.signMock(makerPubKey, desk.quoteHash(q));
+
+        vm.prank(maker);
+        desk.withdrawTo(address(fUsd), 25_000e6, maker);
+        vm.prank(roomAdmin);
+        desk.setRoomMember(roomId, maker, false);
+        mockKeyStatus.setKeyStatus(maker, false, 0, "", false);
+
+        (,,, uint64 bumpedEpoch,) = desk.rooms(roomId);
+        assertEq(bumpedEpoch, 2);
+        assertFalse(desk.roomMembers(roomId, maker));
+
+        // fillQuote on revoked Maker's quote MUST still revert NotRoomMember
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NotRoomMember.selector);
+        desk.fillQuote(q, sig, makerPubKey, keccak256("audit-blocked"));
+
+        // Victim Taker CAN STILL slash the rogue Maker (5% of 25_000 fUSD = 1_250 fUSD, split 50/50)
+        vm.prank(taker);
+        uint256 slashed = desk.slashMakerDefault(q, sig, makerPubKey);
+        assertEq(slashed, 1_250e6);
+        assertEq(desk.makerBonds(maker, address(fUsd)), 750e6);
+        assertEq(desk.balances(taker, address(fUsd)), 625e6);
+        assertEq(desk.balances(feeCollector, address(fUsd)), 625e6);
     }
 
     function test_UnboundInventoryGroupZeroAndTinySlashMinOne() public {
@@ -489,6 +626,8 @@ contract QoreDarkDeskSlashingRoomsTest is Test {
         uint256 slashed = desk.slashMakerDefault(tinyDefaultQ, tinySig, makerPubKey);
         assertEq(slashed, 1);
         assertEq(desk.makerBonds(maker, address(fUsd)), 500e6 - 1);
+        assertEq(desk.balances(taker, address(fUsd)), 80_000e6 + 1);
+        assertEq(desk.balances(feeCollector, address(fUsd)), 0);
     }
 
     function test_TakerStatsIncrementTrustlesslyOnFill() public {

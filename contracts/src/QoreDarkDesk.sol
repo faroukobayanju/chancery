@@ -52,6 +52,7 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     uint64 public constant BOND_WITHDRAW_COOLDOWN = 360;
     uint16 public constant MAX_FEE_BPS = 100;
     uint16 public constant SLASH_BPS = 500;
+    uint16 public constant SLASH_TAKER_SHARE_BPS = 5000;
     uint256 private constant BPS_DENOMINATOR = 10_000;
 
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
@@ -102,7 +103,9 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         address indexed maker,
         address indexed taker,
         address bondToken,
-        uint256 slashedAmount
+        uint256 slashedAmount,
+        uint256 takerCompensation,
+        uint256 treasuryShare
     );
 
     error InvalidPrecompileAddress();
@@ -375,11 +378,12 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         if (q.inventoryGroupId != 0 && groupConsumed[q.maker][q.inventoryGroupId]) {
             revert GroupAlreadyConsumed();
         }
-        _validateRoomAndEligibility(q.roomId, q.roomEpoch, q.maker, q.taker);
+        _validateRoomForSlash(q.roomId, q.roomEpoch, q.taker);
 
         bytes32 qHash = quoteHash(q);
         _verifyBoundMlDsa87ForSlash(q.maker, qHash, makerSig, makerPubKey);
 
+        if (balances[q.taker][q.takerToken] < q.takerAmount) revert InsufficientBalance();
         if (balances[q.maker][q.makerToken] >= q.makerAmount) revert MakerNotInDefault();
 
         uint256 availableBond = makerBonds[q.maker][q.makerToken];
@@ -388,6 +392,10 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         uint256 penalty = _mulBps(q.makerAmount, SLASH_BPS);
         if (penalty == 0) penalty = 1;
         slashedAmount = penalty < availableBond ? penalty : availableBond;
+
+        uint256 takerCompensation = _mulBps(slashedAmount, SLASH_TAKER_SHARE_BPS);
+        if (takerCompensation == 0) takerCompensation = 1;
+        uint256 treasuryShare = slashedAmount - takerCompensation;
 
         usedNonces[q.maker][q.nonce] = true;
         uint256 remainingBond = availableBond - slashedAmount;
@@ -398,8 +406,12 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
             pendingWithdraw.amount = remainingBond;
         }
 
-        balances[q.taker][q.makerToken] += slashedAmount;
-        emit MakerSlashed(qHash, q.maker, q.taker, q.makerToken, slashedAmount);
+        balances[q.taker][q.makerToken] += takerCompensation;
+        if (treasuryShare > 0) {
+            address treasury = feeRecipient != address(0) ? feeRecipient : owner();
+            balances[treasury][q.makerToken] += treasuryShare;
+        }
+        emit MakerSlashed(qHash, q.maker, q.taker, q.makerToken, slashedAmount, takerCompensation, treasuryShare);
     }
 
     /// @dev Overflow-free `floor(amount * bps / BPS_DENOMINATOR)` for `bps <= BPS_DENOMINATOR`.
@@ -429,7 +441,7 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
 
     function _validateQuoteEnvelope(Quote calldata q) internal view {
         if (msg.sender != q.taker) revert UnauthorizedTaker();
-        if (q.maker == address(0) || q.taker == address(0)) revert InvalidParty();
+        if (q.maker == address(0) || q.taker == address(0) || q.maker == q.taker) revert InvalidParty();
         if (q.makerAmount == 0 || q.takerAmount == 0) revert ZeroAmount();
         if (q.makerToken == q.takerToken) revert IdenticalTokens();
         // forge-lint: disable-next-line(block-timestamp)
@@ -447,6 +459,19 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
             if (!roomMembers[roomId][maker] || !roomMembers[roomId][taker]) revert NotRoomMember();
             if (roomEpoch != room.epoch) revert StaleRoomEpoch();
             if (!PqcLib.isQuantumReady(pqcKeyStatusAddr, maker) || !PqcLib.isQuantumReady(pqcKeyStatusAddr, taker)) {
+                revert PqcKeyNotRegistered();
+            }
+        }
+    }
+
+    function _validateRoomForSlash(uint256 roomId, uint64 roomEpoch, address taker) internal view {
+        Room storage room = rooms[roomId];
+        if (!room.active) revert RoomInactive();
+
+        if (room.isInstitutional) {
+            if (!roomMembers[roomId][taker]) revert NotRoomMember();
+            if (roomEpoch == 0 || roomEpoch > room.epoch) revert StaleRoomEpoch();
+            if (!PqcLib.isQuantumReady(pqcKeyStatusAddr, taker)) {
                 revert PqcKeyNotRegistered();
             }
         }
