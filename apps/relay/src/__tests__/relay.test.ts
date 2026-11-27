@@ -29,6 +29,7 @@ import {
   createDemoBotRouter,
   createDemoBotRunner,
   DEFAULT_AUDITOR_SEED_LABEL,
+  DEMO_DESK_SEEDS,
 } from '../bots';
 
 function deterministicSeed(tag: number): Uint8Array {
@@ -89,6 +90,7 @@ describe('QoreDark Blind Relay + Autonomous Maker Desks', () => {
     const maker1Kem = sealKeysFromSeed(deterministicSeed(11));
     const maker2Kem = sealKeysFromSeed(deterministicSeed(12));
     const maker1Pq = pqKeyFromSeed(deterministicSeed(13));
+    const maker2Pq = pqKeyFromSeed(deterministicSeed(14));
 
     const maker1Addr: Address = '0x1111111111111111111111111111111111111111';
     const maker2Addr: Address = '0x3333333333333333333333333333333333333333';
@@ -126,8 +128,8 @@ describe('QoreDark Blind Relay + Autonomous Maker Desks', () => {
         deskName: 'Maker Two',
         kemRecipient: { mlkemPublicKeyHex: toHex(maker2Kem.mlkemPublicKey) },
         kemKeyHash: computeKemKeyHash(recipientOf(maker2Kem)),
-        pqcPublicKeyHex: toHex(maker1Pq.publicKey),
-        pqcKeyHash: computePqcKeyHash(maker1Pq.publicKey),
+        pqcPublicKeyHex: toHex(maker2Pq.publicKey),
+        pqcKeyHash: computePqcKeyHash(maker2Pq.publicKey),
         supportedRoomIds: ['0', '1'],
         supportedTokens: [TOKENS.QOR.address, TOKENS.fUSD.address],
         updatedAt: Math.floor(Date.now() / 1000),
@@ -605,6 +607,11 @@ describe('QoreDark Blind Relay + Autonomous Maker Desks', () => {
     }
 
     const runner = createDemoBotRunner({ deskAddress: deskAddr });
+    const expectedVanguardKey = deriveMakerKeysFromSeed(DEMO_DESK_SEEDS.vanguard).evmPrivateKey;
+    expect(
+      (runner.vanguard as unknown as { evmPrivateKey?: Hex }).evmPrivateKey,
+    ).toBe(expectedVanguardKey);
+
     const demoRouter = createDemoBotRouter(runner);
     const relay = await createRelayServer({ port: 0, demoRouter });
 
@@ -637,6 +644,318 @@ describe('QoreDark Blind Relay + Autonomous Maker Desks', () => {
       expect(runner.vanguard.getInventory(TOKENS.fUSD.address)).toBe(0n);
     } finally {
       await runner.stop();
+      await relay.close();
+    }
+  });
+
+  it('enforces stale createdAt rejection, actual TTL eviction, 409 conflict, streaming cap, capacity limits, and maker hijack protection', async () => {
+    let nowMs = 1_750_000_000_000;
+    const relay = await createRelayServer({
+      port: 0,
+      rfqQuoteTtlSeconds: 10,
+      auditBundleTtlSeconds: 20,
+      maxAuditBytes: 64 * 1024,
+      maxActiveRfqs: 2,
+      maxAuditBundles: 2,
+      now: () => nowMs,
+    });
+
+    const takerKem = sealKeysFromSeed(deterministicSeed(61));
+    const makerKem = sealKeysFromSeed(deterministicSeed(62));
+    const auditorKem = sealKeysFromSeed(deterministicSeed(63));
+    const makerPq = pqKeyFromSeed(deterministicSeed(64));
+    const makerAddr: Address = '0x1111111111111111111111111111111111111111';
+
+    const takerWs = await openWs(relay.wsUrl);
+    const taker2Ws = await openWs(relay.wsUrl);
+    const makerWs = await openWs(relay.wsUrl);
+    const hijackerWs = await openWs(relay.wsUrl);
+
+    try {
+      const nowSec = Math.floor(nowMs / 1000);
+
+      // 1. Key-hash consistency rejection on maker:register
+      const badMakerEntry: MakerDirectoryEntry = {
+        makerAddress: makerAddr,
+        deskName: 'Bad KeyHash Maker',
+        kemRecipient: { mlkemPublicKeyHex: toHex(makerKem.mlkemPublicKey) },
+        kemKeyHash: `0x${'00'.repeat(32)}` as Hex,
+        pqcPublicKeyHex: toHex(makerPq.publicKey),
+        pqcKeyHash: computePqcKeyHash(makerPq.publicKey),
+        supportedRoomIds: ['0'],
+        supportedTokens: [TOKENS.QOR.address, TOKENS.fUSD.address],
+        updatedAt: nowSec,
+      };
+      const badMakerErrPromise = waitForMessage(
+        hijackerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'relay:error' }> => m.type === 'relay:error',
+      );
+      hijackerWs.send(JSON.stringify({ type: 'maker:register', maker: badMakerEntry }));
+      const badMakerErr = await badMakerErrPromise;
+      expect(badMakerErr.code).toBe('INVALID_MAKER_ENTRY');
+
+      // 2. Register legitimate maker, then verify hijack attempt is rejected with MAKER_ALREADY_REGISTERED
+      const validMakerEntry: MakerDirectoryEntry = {
+        ...badMakerEntry,
+        deskName: 'Legit Maker',
+        kemKeyHash: computeKemKeyHash(recipientOf(makerKem)),
+      };
+      makerWs.send(JSON.stringify({ type: 'maker:register', maker: validMakerEntry }));
+      await waitForMessage(
+        takerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'maker:directory' }> =>
+          m.type === 'maker:directory' && m.makers.length === 1,
+      );
+
+      const hijackErrPromise = waitForMessage(
+        hijackerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'relay:error' }> => m.type === 'relay:error',
+      );
+      hijackerWs.send(JSON.stringify({ type: 'maker:register', maker: validMakerEntry }));
+      const hijackErr = await hijackErrPromise;
+      expect(hijackErr.code).toBe('MAKER_ALREADY_REGISTERED');
+
+      // 3. Stale createdAt (without expiresAt) rejected on rfq:broadcast, quote:deliver, and POST /api/audits
+      const staleRfq: RfqPayload = {
+        rfqId: `0x${'81'.repeat(32)}`,
+        roomId: 0n,
+        roomEpoch: 0n,
+        taker: takerAddr,
+        takerToken: TOKENS.QOR.address,
+        takerAmount: 10n * 10n ** 18n,
+        makerToken: TOKENS.fUSD.address,
+        deadline: BigInt(nowSec + 60),
+        takerKemRecipient: recipientOf(takerKem),
+        createdAt: nowSec - 11, // older than 10s rfqQuoteTtlSeconds
+      };
+      const staleRfqEnv = serializeEnvelope(
+        await sealRfqEnvelope(staleRfq, [recipientOf(makerKem)]),
+      );
+      const staleRfqErrPromise = waitForMessage(
+        takerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'relay:error' }> => m.type === 'relay:error',
+      );
+      takerWs.send(JSON.stringify({ type: 'rfq:broadcast', envelope: staleRfqEnv }));
+      expect((await staleRfqErrPromise).code).toBe('EXPIRED_MESSAGE');
+
+      const freshRfqId = `0x${'82'.repeat(32)}` as Hex;
+      const freshRfq: RfqPayload = {
+        ...staleRfq,
+        rfqId: freshRfqId,
+        createdAt: nowSec,
+      };
+      const freshRfqEnv = serializeEnvelope(
+        await sealRfqEnvelope(freshRfq, [recipientOf(makerKem)]),
+      );
+
+      const quote: Quote = {
+        rfqId: freshRfqId,
+        roomId: 0n,
+        roomEpoch: 0n,
+        maker: makerAddr,
+        taker: takerAddr,
+        makerToken: TOKENS.fUSD.address,
+        makerAmount: 20_000_000n,
+        takerToken: TOKENS.QOR.address,
+        takerAmount: 10n * 10n ** 18n,
+        deadline: BigInt(nowSec + 60),
+        nonce: 91n,
+        inventoryGroupId: 1n,
+      };
+      const freshQuoteEnv = serializeEnvelope(
+        await signAndSealQuote(
+          quote,
+          CHAIN_CONFIG.evmChainId,
+          deskAddr,
+          makerPq.secretKey,
+          makerPq.publicKey,
+          recipientOf(takerKem),
+        ),
+      );
+      const staleQuoteEnv: SerializedSealedEnvelope = {
+        ...freshQuoteEnv,
+        createdAt: nowSec - 11,
+      };
+      const staleQuoteErrPromise = waitForMessage(
+        makerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'relay:error' }> => m.type === 'relay:error',
+      );
+      makerWs.send(JSON.stringify({ type: 'quote:deliver', envelope: staleQuoteEnv }));
+      expect((await staleQuoteErrPromise).code).toBe('EXPIRED_MESSAGE');
+
+      // 4. Broadcast fresh RFQ + reject DUPLICATE_RFQ_ID from second socket
+      const deliveredRfqPromise = waitForMessage(
+        makerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'rfq:broadcast' }> => m.type === 'rfq:broadcast',
+      );
+      takerWs.send(JSON.stringify({ type: 'rfq:broadcast', envelope: freshRfqEnv }));
+      await deliveredRfqPromise;
+
+      const dupRfqErrPromise = waitForMessage(
+        taker2Ws,
+        (m): m is Extract<RelayWsMessage, { type: 'relay:error' }> => m.type === 'relay:error',
+      );
+      taker2Ws.send(JSON.stringify({ type: 'rfq:broadcast', envelope: freshRfqEnv }));
+      expect((await dupRfqErrPromise).code).toBe('DUPLICATE_RFQ_ID');
+
+      // 5. Enforce maxActiveRfqs cap (2)
+      const secondRfqEnv = serializeEnvelope(
+        await sealRfqEnvelope({ ...freshRfq, rfqId: `0x${'83'.repeat(32)}` }, [recipientOf(makerKem)]),
+      );
+      const thirdRfqEnv = serializeEnvelope(
+        await sealRfqEnvelope({ ...freshRfq, rfqId: `0x${'84'.repeat(32)}` }, [recipientOf(makerKem)]),
+      );
+      const secondDelivered = waitForMessage(
+        makerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'rfq:broadcast' }> => m.type === 'rfq:broadcast',
+      );
+      takerWs.send(JSON.stringify({ type: 'rfq:broadcast', envelope: secondRfqEnv }));
+      await secondDelivered;
+
+      const capErrPromise = waitForMessage(
+        takerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'relay:error' }> => m.type === 'relay:error',
+      );
+      takerWs.send(JSON.stringify({ type: 'rfq:broadcast', envelope: thirdRfqEnv }));
+      expect((await capErrPromise).code).toBe('RELAY_AT_CAPACITY');
+
+      // 6. Audit bundle stale createdAt, idempotent 200, conflict 409, streamed 413 without Content-Length, and capacity 503
+      const verified = await unsealAndVerifyQuote(
+        deserializeQuoteEnvelope(freshQuoteEnv),
+        takerKem,
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+      );
+      const tradeId1 = keccak256(hexToBytes(`0x${'c1'.repeat(32)}`));
+      const tradeId2 = keccak256(hexToBytes(`0x${'c2'.repeat(32)}`));
+      const tradeId3 = keccak256(hexToBytes(`0x${'c3'.repeat(32)}`));
+      const bundlePayload: AuditBundlePayload = {
+        version: 1,
+        rfq: freshRfq,
+        allQuotes: [
+          {
+            quote: verified.quote,
+            quoteHash: verified.quoteHash,
+            makerSignatureHex: verified.makerSignatureHex,
+            makerPublicKeyHex: verified.makerPublicKeyHex,
+            selected: true,
+          },
+        ],
+        winningQuoteHash: verified.quoteHash,
+        settlementMode: 'instant',
+        tradeId: tradeId1,
+        createdAt: nowSec,
+      };
+      const { envelope: auditEnv } = await buildAndSealAuditBundle(
+        bundlePayload,
+        recipientOf(auditorKem),
+      );
+      const serializedAudit = serializeEnvelope(auditEnv);
+
+      const staleAuditRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId1}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...serializedAudit, createdAt: nowSec - 21 }),
+      });
+      expect(staleAuditRes.status).toBe(400);
+
+      // Streamed chunked upload without Content-Length exceeding maxAuditBytes (64 KB) -> 413
+      const chunkedStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          controller.enqueue(encoder.encode('{"ciphertextHex":"0x'));
+          controller.enqueue(encoder.encode('aa'.repeat(35 * 1024)));
+          controller.enqueue(encoder.encode('"}'));
+          controller.close();
+        },
+      });
+      const streamedTooBigRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId1}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: chunkedStream,
+        duplex: 'half',
+      } as RequestInit);
+      expect(streamedTooBigRes.status).toBe(413);
+
+      // First store -> 201, idempotent retry -> 200, conflicting ciphertext -> 409
+      const createdRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId1}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(serializedAudit),
+      });
+      expect(createdRes.status).toBe(201);
+
+      const idempotentRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId1}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(serializedAudit),
+      });
+      expect(idempotentRes.status).toBe(200);
+
+      const conflictRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId1}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...serializedAudit,
+          ciphertextHex: `${serializedAudit.ciphertextHex.slice(0, -2)}ff` as Hex,
+        }),
+      });
+      expect(conflictRes.status).toBe(409);
+
+      // Capacity cap (maxAuditBundles = 2) -> 2nd succeeds, 3rd returns 503
+      const secondStoreRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId2}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(serializedAudit),
+      });
+      expect(secondStoreRes.status).toBe(201);
+
+      const capAuditRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId3}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(serializedAudit),
+      });
+      expect(capAuditRes.status).toBe(503);
+
+      // 7. Actual TTL eviction: advance clock +11s (past 10s RFQ TTL, before 20s Audit TTL)
+      nowMs += 11_000;
+      const expiredRfqQuoteErrPromise = waitForMessage(
+        makerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'relay:error' }> => m.type === 'relay:error',
+      );
+      // Use fresh quote createdAt = nowSec + 11 so the quote itself is unexpired, proving the referenced RFQ was evicted!
+      makerWs.send(
+        JSON.stringify({
+          type: 'quote:deliver',
+          envelope: { ...freshQuoteEnv, createdAt: Math.floor(nowMs / 1000) },
+        }),
+      );
+      expect((await expiredRfqQuoteErrPromise).code).toBe('EXPIRED_MESSAGE');
+
+      const healthMid = (await (await fetch(`${relay.httpUrl}/api/health`)).json()) as {
+        activeRfqs: number;
+        storedAudits: number;
+      };
+      expect(healthMid.activeRfqs).toBe(0);
+      expect(healthMid.storedAudits).toBe(2);
+
+      // Advance clock +10s more (+21s total > 20s Audit TTL) -> audit bundle evicted (404)
+      nowMs += 10_000;
+      const evictedAuditRes = await fetch(`${relay.httpUrl}/api/audits/${tradeId1}`);
+      expect(evictedAuditRes.status).toBe(404);
+
+      const healthFinal = (await (await fetch(`${relay.httpUrl}/api/health`)).json()) as {
+        activeRfqs: number;
+        storedAudits: number;
+      };
+      expect(healthFinal.storedAudits).toBe(0);
+    } finally {
+      await Promise.all([
+        closeWs(takerWs),
+        closeWs(taker2Ws),
+        closeWs(makerWs),
+        closeWs(hijackerWs),
+      ]);
       await relay.close();
     }
   });

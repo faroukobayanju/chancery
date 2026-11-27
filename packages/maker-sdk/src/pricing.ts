@@ -79,8 +79,6 @@ export interface ComputedQuoteTerms {
 }
 
 interface TokenInventoryBucket {
-  nextGroupId: bigint;
-  consumedGroupIds: Set<bigint>;
   reservations: ActiveReservation[];
 }
 
@@ -127,7 +125,8 @@ export class PricingEngine {
   readonly defaultTtlSeconds: number;
 
   private readonly now: () => number;
-  private readonly initialNextGroupId: bigint;
+  private nextGroupId: bigint;
+  private readonly consumedGroupIds = new Set<bigint>();
   private readonly pricesScaled = new Map<string, bigint>();
   private readonly decimalsMap = new Map<string, number>();
   private readonly takerHistory = new Map<Address, { quotesIssued: number; fillsSettled: number }>();
@@ -148,8 +147,12 @@ export class PricingEngine {
       config.defaultTtlSeconds ?? 120,
       PROTOCOL_CONSTANTS.maxQuoteTtlSeconds,
     );
-    this.initialNextGroupId = config.initialNextGroupId ?? 1n;
     this.now = config.now ?? (() => Date.now());
+    const defaultStartGroupId = BigInt(Math.max(1, Math.floor(this.now()))) * 1000n;
+    this.nextGroupId =
+      config.initialNextGroupId !== undefined && config.initialNextGroupId > 0n
+        ? config.initialNextGroupId
+        : defaultStartGroupId;
 
     for (const [addr, price] of Object.entries(DEFAULT_TOKEN_PRICES_USD)) {
       this.pricesScaled.set(addr.toLowerCase(), scaleUsdPrice(price, addr));
@@ -252,8 +255,8 @@ export class PricingEngine {
   }
 
   markGroupConsumed(makerToken: Address, groupId: bigint): void {
+    this.consumedGroupIds.add(groupId);
     const bucket = this.getOrCreateBucket(makerToken);
-    bucket.consumedGroupIds.add(groupId);
     bucket.reservations = bucket.reservations.filter((r) => r.groupId !== groupId);
   }
 
@@ -371,8 +374,6 @@ export class PricingEngine {
     let bucket = this.inventoryBuckets.get(key);
     if (!bucket) {
       bucket = {
-        nextGroupId: this.initialNextGroupId > 0n ? this.initialNextGroupId : 1n,
-        consumedGroupIds: new Set<bigint>(),
         reservations: [],
       };
       this.inventoryBuckets.set(key, bucket);
@@ -382,7 +383,7 @@ export class PricingEngine {
 
   private pruneBucket(bucket: TokenInventoryBucket, nowMs: number): void {
     bucket.reservations = bucket.reservations.filter(
-      (r) => r.expiresAtMs > nowMs && !bucket.consumedGroupIds.has(r.groupId),
+      (r) => r.expiresAtMs > nowMs && !this.consumedGroupIds.has(r.groupId),
     );
   }
 
@@ -406,7 +407,7 @@ export class PricingEngine {
     }
 
     if (inventoryAvailable === undefined || bucket.reservations.length === 0) {
-      const groupId = bucket.nextGroupId++;
+      const groupId = this.nextGroupId++;
       bucket.reservations.push({ rfqId, amount: makerAmount, expiresAtMs, groupId });
       return groupId;
     }
@@ -430,7 +431,7 @@ export class PricingEngine {
     }
 
     if (totalWorstCaseExposure + makerAmount <= inventoryAvailable) {
-      const groupId = bucket.nextGroupId++;
+      const groupId = this.nextGroupId++;
       bucket.reservations.push({ rfqId, amount: makerAmount, expiresAtMs, groupId });
       return groupId;
     }

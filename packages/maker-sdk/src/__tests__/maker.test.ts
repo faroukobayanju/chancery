@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import type { Address, Hex } from 'viem';
+import { toHex, type Address, type Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 import {
   PQC_CONSTANTS,
   PROTOCOL_CONSTANTS,
@@ -11,6 +12,7 @@ import {
   DarkMakerClient,
   InsufficientInventoryError,
   PricingEngine,
+  buildCliClientOptions,
   deriveMakerKeysFromSeed,
   loadCliConfigFromEnv,
 } from '../index';
@@ -301,5 +303,77 @@ describe('QoreDark Maker SDK — PricingEngine', () => {
     expect(cliCfg.spreadBps).toBe(14);
     expect(cliCfg.supportedRoomIds).toEqual([0n, 1n]);
     expect(cliCfg.room1Epoch).toBe(3n);
+  });
+
+  it('assigns globally unique inventoryGroupIds across different makerTokens and across restarts', () => {
+    let nowMs = 1_750_000_000_000;
+    const engine1 = new PricingEngine({ baseSpreadBps: 12, now: () => nowMs });
+
+    const usdQuote = engine1.computeQuote(
+      makeRfq({
+        rfqId: `0x${'c1'.repeat(32)}`,
+        takerToken: TOKENS.QOR.address,
+        takerAmount: 1_000n * 10n ** 18n,
+        makerToken: TOKENS.fUSD.address,
+      }),
+      undefined,
+      100_000n * 10n ** 6n,
+    );
+
+    const qorQuote = engine1.computeQuote(
+      makeRfq({
+        rfqId: `0x${'c2'.repeat(32)}`,
+        takerToken: TOKENS.fUSD.address,
+        takerAmount: 1_000n * 10n ** 6n,
+        makerToken: TOKENS.QOR.address,
+      }),
+      undefined,
+      100_000n * 10n ** 18n,
+    );
+
+    // Cross-token groupIds MUST NOT collide (QoreDarkDesk.groupConsumed is global per maker across tokens)
+    expect(qorQuote.inventoryGroupId).not.toBe(usdQuote.inventoryGroupId);
+    expect(qorQuote.inventoryGroupId).toBeGreaterThan(usdQuote.inventoryGroupId);
+
+    // Simulate process restart 10ms later -> groupId continues monotonically without resetting to 1n
+    nowMs += 10;
+    const engine2 = new PricingEngine({ baseSpreadBps: 12, now: () => nowMs });
+    const restartedQuote = engine2.computeQuote(
+      makeRfq({
+        rfqId: `0x${'c3'.repeat(32)}`,
+        nowSec: Math.floor(nowMs / 1000),
+        takerToken: TOKENS.QOR.address,
+        takerAmount: 1_000n * 10n ** 18n,
+        makerToken: TOKENS.fUSD.address,
+      }),
+      undefined,
+      100_000n * 10n ** 6n,
+    );
+    expect(restartedQuote.inventoryGroupId).toBeGreaterThan(qorQuote.inventoryGroupId);
+  });
+
+  it('derives CLI makerAddress from MAKER_PRIVATE_KEY, rejects mismatch, and wires Room #1 Auditor', () => {
+    const privateKey = `0x${'42'.repeat(32)}` as Hex;
+    const expectedAccount = privateKeyToAccount(privateKey);
+    const auditorKeys = sealKeysFromSeed(deterministicSeed(77));
+    const auditorRecip = recipientOf(auditorKeys);
+
+    const cliOptions = buildCliClientOptions({
+      MAKER_PRIVATE_KEY: privateKey,
+      AUDITOR_MLKEM_PUBLIC_KEY_HEX: toHex(auditorRecip.mlkemPublicKey),
+      AUDITOR_X25519_PUBLIC_KEY_HEX: auditorRecip.x25519PublicKey
+        ? toHex(auditorRecip.x25519PublicKey)
+        : undefined,
+    });
+    expect(cliOptions.makerAddress).toBe(expectedAccount.address);
+    expect(cliOptions.evmPrivateKey).toBe(privateKey);
+    expect(cliOptions.roomAuditors?.['1']?.mlkemPublicKey).toEqual(auditorRecip.mlkemPublicKey);
+
+    expect(() =>
+      loadCliConfigFromEnv({
+        MAKER_PRIVATE_KEY: privateKey,
+        MAKER_ADDRESS: '0x1111111111111111111111111111111111111111',
+      }),
+    ).toThrow(/does not match MAKER_PRIVATE_KEY/);
   });
 });

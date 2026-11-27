@@ -1,17 +1,31 @@
 import { pathToFileURL } from 'node:url';
-import type { Address } from 'viem';
-import { CHAIN_CONFIG, TOKENS } from '@qoredark/shared';
-import { DarkMakerClient, deriveMakerKeysFromSeed } from './client.js';
+import { getAddress, type Address, type Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import {
+  CHAIN_CONFIG,
+  TOKENS,
+  deserializeKemRecipient,
+  type KemRecipient,
+} from '@qoredark/shared';
+import {
+  DarkMakerClient,
+  deriveMakerKeysFromSeed,
+  type DarkMakerClientOptions,
+} from './client.js';
 
 export interface MakerCliConfig {
   relayUrl: string;
   deskName: string;
   makerSeed: string;
+  makerAddress: Address;
+  evmPrivateKey?: Hex;
   deskAddress: Address;
   chainId: number;
   spreadBps: number;
   supportedRoomIds: bigint[];
   room1Epoch: bigint;
+  roomAuditors?: Record<string, KemRecipient>;
+  rpcUrl: string;
 }
 
 export function loadCliConfigFromEnv(
@@ -20,8 +34,34 @@ export function loadCliConfigFromEnv(
   const relayUrl = env.RELAY_URL ?? 'ws://127.0.0.1:8787/ws';
   const deskName = env.MAKER_NAME ?? 'QoreDark External Desk';
   const makerSeed = env.MAKER_SEED ?? `qoredark:cli:${deskName}`;
-  const deskAddress = (env.DESK_ADDRESS ??
-    '0x0000000000000000000000000000000000009800') as Address;
+  const identity = deriveMakerKeysFromSeed(makerSeed);
+
+  let evmPrivateKey: Hex | undefined;
+  let privateKeyAddress: Address | undefined;
+  if (env.MAKER_PRIVATE_KEY) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(env.MAKER_PRIVATE_KEY)) {
+      throw new Error('Invalid MAKER_PRIVATE_KEY: expected 32-byte 0x-prefixed hex');
+    }
+    evmPrivateKey = env.MAKER_PRIVATE_KEY as Hex;
+    privateKeyAddress = privateKeyToAccount(evmPrivateKey).address;
+  }
+
+  let makerAddress: Address;
+  if (env.MAKER_ADDRESS) {
+    const explicitAddress = getAddress(env.MAKER_ADDRESS);
+    if (privateKeyAddress && explicitAddress !== privateKeyAddress) {
+      throw new Error(
+        `MAKER_ADDRESS (${explicitAddress}) does not match MAKER_PRIVATE_KEY (${privateKeyAddress})`,
+      );
+    }
+    makerAddress = explicitAddress;
+  } else {
+    makerAddress = privateKeyAddress ?? identity.address;
+  }
+
+  const deskAddress = getAddress(
+    env.DESK_ADDRESS ?? '0x0000000000000000000000000000000000009800',
+  );
   const chainId = Number(env.CHAIN_ID ?? CHAIN_CONFIG.evmChainId);
   const spreadBps = Number(env.SPREAD_BPS ?? '15');
   const roomList = (env.ROOMS ?? '0,1')
@@ -31,34 +71,48 @@ export function loadCliConfigFromEnv(
     .map((s) => BigInt(s));
   const room1Epoch = BigInt(env.ROOM1_EPOCH ?? '1');
 
+  let roomAuditors: Record<string, KemRecipient> | undefined;
+  if (env.AUDITOR_MLKEM_PUBLIC_KEY_HEX) {
+    const auditorRecipient = deserializeKemRecipient({
+      mlkemPublicKeyHex: env.AUDITOR_MLKEM_PUBLIC_KEY_HEX as Hex,
+      x25519PublicKeyHex: env.AUDITOR_X25519_PUBLIC_KEY_HEX as Hex | undefined,
+    });
+    roomAuditors = { '1': auditorRecipient };
+  }
+
   return {
     relayUrl,
     deskName,
     makerSeed,
+    makerAddress,
+    evmPrivateKey,
     deskAddress,
     chainId,
     spreadBps,
     supportedRoomIds: roomList.length > 0 ? roomList : [0n],
     room1Epoch,
+    roomAuditors,
+    rpcUrl: env.EVM_RPC_URL ?? CHAIN_CONFIG.evmRpcUrl,
   };
 }
 
-export async function runMakerCli(
+export function buildCliClientOptions(
   env: Record<string, string | undefined> = process.env,
-): Promise<DarkMakerClient> {
+): DarkMakerClientOptions {
   const cfg = loadCliConfigFromEnv(env);
   const identity = deriveMakerKeysFromSeed(cfg.makerSeed);
 
-  const client = new DarkMakerClient({
+  return {
     relayUrl: cfg.relayUrl,
     deskName: cfg.deskName,
-    makerAddress: (env.MAKER_ADDRESS as Address | undefined) ?? identity.address,
+    makerAddress: cfg.makerAddress,
     deskAddress: cfg.deskAddress,
     chainId: cfg.chainId,
     kemKeys: identity.kemKeys,
     pqcKeys: identity.pqcKeys,
     supportedRoomIds: cfg.supportedRoomIds,
     roomExpectedEpochs: { '1': cfg.room1Epoch },
+    roomAuditors: cfg.roomAuditors,
     pricing: { baseSpreadBps: cfg.spreadBps },
     inventory: {
       [TOKENS.QOR.address]: 250_000n * 10n ** 18n,
@@ -66,9 +120,16 @@ export async function runMakerCli(
       [TOKENS.fETH.address]: 100n * 10n ** 18n,
       [TOKENS.fBTC.address]: 5n * 10n ** 8n,
     },
-    evmPrivateKey: env.MAKER_PRIVATE_KEY as `0x${string}` | undefined,
-    rpcUrl: env.EVM_RPC_URL ?? CHAIN_CONFIG.evmRpcUrl,
-  });
+    evmPrivateKey: cfg.evmPrivateKey,
+    rpcUrl: cfg.rpcUrl,
+  };
+}
+
+export async function runMakerCli(
+  env: Record<string, string | undefined> = process.env,
+): Promise<DarkMakerClient> {
+  const cfg = loadCliConfigFromEnv(env);
+  const client = new DarkMakerClient(buildCliClientOptions(env));
 
   client.onError((err) => {
     console.error(`[${cfg.deskName}] error:`, err.message);

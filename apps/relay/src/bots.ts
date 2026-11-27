@@ -58,15 +58,18 @@ function resolveAuditorRecipient(
   return deriveMakerKeysFromSeed(DEFAULT_AUDITOR_SEED_LABEL).kemRecipient;
 }
 
+const PLACEHOLDER_DESK_ADDRESS = '0x0000000000000000000000000000000000009800';
+
 function resolveAddressFromOptionalPrivateKey(
   privateKey: string | undefined,
   fallbackAddress: Address,
-): { address: Address; privateKey?: Hex } {
+  fallbackPrivateKey: Hex,
+): { address: Address; privateKey: Hex } {
   if (privateKey && /^0x[0-9a-fA-F]{64}$/.test(privateKey)) {
     const hexKey = privateKey as Hex;
     return { address: privateKeyToAccount(hexKey).address, privateKey: hexKey };
   }
-  return { address: fallbackAddress };
+  return { address: fallbackAddress, privateKey: fallbackPrivateKey };
 }
 
 function resolveTokenAddress(input?: string): Address {
@@ -88,25 +91,33 @@ export function createDemoBotRunner(options: DemoBotRunnerOptions = {}): DemoBot
   const deskAddress = getAddress(
     options.deskAddress ??
       (env.DESK_ADDRESS as Address | undefined) ??
-      '0x0000000000000000000000000000000000009800',
+      PLACEHOLDER_DESK_ADDRESS,
   );
   const chainId = options.chainId ?? Number(env.CHAIN_ID ?? CHAIN_CONFIG.evmChainId);
   const room1Epoch = options.room1Epoch ?? BigInt(env.ROOM1_EPOCH ?? '1');
-  const rpcUrl = options.rpcUrl ?? env.EVM_RPC_URL ?? CHAIN_CONFIG.evmRpcUrl;
+  const hasDeployedDesk = deskAddress.toLowerCase() !== PLACEHOLDER_DESK_ADDRESS.toLowerCase();
+  const rpcUrl =
+    options.rpcUrl ?? env.EVM_RPC_URL ?? (hasDeployedDesk ? CHAIN_CONFIG.evmRpcUrl : undefined);
   const auditorKemRecipient = resolveAuditorRecipient(env, options.auditorKemRecipient);
 
   const atlasId = deriveMakerKeysFromSeed(DEMO_DESK_SEEDS.atlas);
   const bastionId = deriveMakerKeysFromSeed(DEMO_DESK_SEEDS.bastion);
   const vanguardId = deriveMakerKeysFromSeed(DEMO_DESK_SEEDS.vanguard);
 
-  const atlasAccount = resolveAddressFromOptionalPrivateKey(env.ATLAS_PRIVATE_KEY, atlasId.address);
+  const atlasAccount = resolveAddressFromOptionalPrivateKey(
+    env.ATLAS_PRIVATE_KEY,
+    atlasId.address,
+    atlasId.evmPrivateKey,
+  );
   const bastionAccount = resolveAddressFromOptionalPrivateKey(
     env.BASTION_PRIVATE_KEY,
     bastionId.address,
+    bastionId.evmPrivateKey,
   );
   const vanguardAccount = resolveAddressFromOptionalPrivateKey(
     env.VANGUARD_PRIVATE_KEY,
     vanguardId.address,
+    vanguardId.evmPrivateKey,
   );
 
   const sharedRoomEpochs = { '1': room1Epoch };

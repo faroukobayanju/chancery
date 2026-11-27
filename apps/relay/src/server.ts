@@ -6,16 +6,30 @@ import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import {
   EnvelopeValidationError,
   PROTOCOL_CONSTANTS,
+  computeKemKeyHash,
+  computePqcKeyHash,
   deserializeEnvelope,
+  deserializeKemRecipient,
   type MakerDirectoryEntry,
   type RelayWsMessage,
   type SerializedSealedEnvelope,
 } from '@qoredark/shared';
 
 const BYTES32_REGEX = /^0x[0-9a-fA-F]{64}$/;
+const ADDRESS_REGEX = /^0x[0-9a-fA-F]{40}$/;
 const DEFAULT_MAX_AUDIT_BYTES = 256 * 1024; // 256 KB
+const DEFAULT_MAX_WS_PAYLOAD_BYTES = 512 * 1024; // 512 KB
+const DEFAULT_MAX_ACTIVE_RFQS = 1000;
+const DEFAULT_MAX_AUDIT_BUNDLES = 1000;
 const DEFAULT_WIRETAP_BUFFER_SIZE = 50;
 const DEFAULT_SWEEP_INTERVAL_MS = 15_000;
+
+class PayloadTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PayloadTooLargeError';
+  }
+}
 
 export type WiretapEvent = Extract<RelayWsMessage, { type: 'wiretap:event' }>;
 
@@ -32,8 +46,12 @@ export interface CreateRelayServerOptions {
   rfqQuoteTtlSeconds?: number;
   auditBundleTtlSeconds?: number;
   maxAuditBytes?: number;
+  maxWsPayloadBytes?: number;
+  maxActiveRfqs?: number;
+  maxAuditBundles?: number;
   wiretapBufferSize?: number;
   sweepIntervalMs?: number;
+  now?: () => number;
   demoRouter?: Hono;
 }
 
@@ -97,30 +115,83 @@ function computeExpiryMs(
   return Math.min(maxByCreatedAt, maxByNow);
 }
 
+async function readLimitedTextBody(request: Request, maxBytes: number): Promise<string> {
+  const body = request.body;
+  if (!body) return '';
+
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new PayloadTooLargeError(`Audit bundle exceeds ${maxBytes} byte limit`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(combined);
+}
+
 function isValidMakerEntry(raw: unknown): raw is MakerDirectoryEntry {
   if (!raw || typeof raw !== 'object') return false;
   const entry = raw as Partial<MakerDirectoryEntry>;
-  return (
-    typeof entry.makerAddress === 'string' &&
-    /^0x[0-9a-fA-F]{40}$/.test(entry.makerAddress) &&
-    typeof entry.deskName === 'string' &&
-    entry.deskName.trim().length > 0 &&
-    typeof entry.kemKeyHash === 'string' &&
-    BYTES32_REGEX.test(entry.kemKeyHash) &&
-    typeof entry.pqcKeyHash === 'string' &&
-    BYTES32_REGEX.test(entry.pqcKeyHash) &&
-    typeof entry.pqcPublicKeyHex === 'string' &&
-    entry.kemRecipient !== undefined &&
-    typeof entry.kemRecipient.mlkemPublicKeyHex === 'string' &&
-    Array.isArray(entry.supportedRoomIds) &&
-    Array.isArray(entry.supportedTokens)
-  );
+  if (
+    typeof entry.makerAddress !== 'string' ||
+    !ADDRESS_REGEX.test(entry.makerAddress) ||
+    typeof entry.deskName !== 'string' ||
+    entry.deskName.trim().length === 0 ||
+    typeof entry.kemKeyHash !== 'string' ||
+    !BYTES32_REGEX.test(entry.kemKeyHash) ||
+    typeof entry.pqcKeyHash !== 'string' ||
+    !BYTES32_REGEX.test(entry.pqcKeyHash) ||
+    typeof entry.pqcPublicKeyHex !== 'string' ||
+    !entry.kemRecipient ||
+    !Array.isArray(entry.supportedRoomIds) ||
+    !entry.supportedRoomIds.every((id) => typeof id === 'string' && /^\d+$/.test(id)) ||
+    !Array.isArray(entry.supportedTokens) ||
+    !entry.supportedTokens.every((tok) => typeof tok === 'string' && ADDRESS_REGEX.test(tok))
+  ) {
+    return false;
+  }
+
+  try {
+    const kemRecipient = deserializeKemRecipient(entry.kemRecipient);
+    const derivedKemHash = computeKemKeyHash(kemRecipient);
+    if (derivedKemHash.toLowerCase() !== entry.kemKeyHash.toLowerCase()) {
+      return false;
+    }
+
+    const derivedPqcHash = computePqcKeyHash(entry.pqcPublicKeyHex as `0x${string}`);
+    if (derivedPqcHash.toLowerCase() !== entry.pqcKeyHash.toLowerCase()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Strictly zero-key, zero-database blind ciphertext relay.
  * Holds NO ML-KEM secret keys, NO ML-DSA keys, and NO EVM private keys.
- * Routes opaque QoreSeal ciphertexts in ephemeral TTL memory only.
+ * Routes opaque QoreSeal ciphertexts in ephemeral bounded TTL memory only.
  */
 export async function createRelayServer(
   options: CreateRelayServerOptions = {},
@@ -131,15 +202,19 @@ export async function createRelayServer(
   const auditBundleTtlMs =
     (options.auditBundleTtlSeconds ?? PROTOCOL_CONSTANTS.auditorBundleTtlSeconds) * 1000;
   const maxAuditBytes = options.maxAuditBytes ?? DEFAULT_MAX_AUDIT_BYTES;
+  const maxWsPayloadBytes = options.maxWsPayloadBytes ?? DEFAULT_MAX_WS_PAYLOAD_BYTES;
+  const maxActiveRfqs = options.maxActiveRfqs ?? DEFAULT_MAX_ACTIVE_RFQS;
+  const maxAuditBundles = options.maxAuditBundles ?? DEFAULT_MAX_AUDIT_BUNDLES;
   const wiretapBufferSize = options.wiretapBufferSize ?? DEFAULT_WIRETAP_BUFFER_SIZE;
   const sweepIntervalMs = options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS;
+  const now = options.now ?? (() => Date.now());
 
   const sessions = new Map<WebSocket, SocketSession>();
   const activeRfqs = new Map<string, StoredRfqRecord>();
   const auditBundles = new Map<string, StoredAuditRecord>();
   const wiretapBuffer: WiretapEvent[] = [];
 
-  const sweepExpired = (nowMs = Date.now()): void => {
+  const sweepExpired = (nowMs = now()): void => {
     for (const [id, record] of activeRfqs.entries()) {
       if (record.expiresAtMs <= nowMs) {
         activeRfqs.delete(id);
@@ -253,9 +328,14 @@ export async function createRelayServer(
       }
     }
 
-    const rawText = await c.req.text();
-    if (Buffer.byteLength(rawText, 'utf8') > maxAuditBytes) {
-      return c.json({ error: `Audit bundle exceeds ${maxAuditBytes} byte limit` }, 413);
+    let rawText: string;
+    try {
+      rawText = await readLimitedTextBody(c.req.raw, maxAuditBytes);
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        return c.json({ error: err.message }, 413);
+      }
+      return c.json({ error: 'Invalid UTF-8 request body' }, 400);
     }
 
     let parsed: unknown;
@@ -277,7 +357,7 @@ export async function createRelayServer(
       return c.json({ error: `Expected audit envelope, got ${envelopeMeta.kind}` }, 400);
     }
 
-    const nowMs = Date.now();
+    const nowMs = now();
     const rawEnvelope = parsed as SerializedSealedEnvelope;
     const expiresAtMs = computeExpiryMs(
       rawEnvelope as unknown as Record<string, unknown>,
@@ -287,6 +367,22 @@ export async function createRelayServer(
     );
     if (expiresAtMs <= nowMs) {
       return c.json({ error: 'Expired audit envelope' }, 400);
+    }
+
+    const existing = auditBundles.get(tradeId);
+    if (existing) {
+      if (existing.expiresAtMs > nowMs) {
+        if (existing.envelope.ciphertextHex.toLowerCase() === rawEnvelope.ciphertextHex.toLowerCase()) {
+          return c.json({ stored: true, tradeId }, 200);
+        }
+        return c.json({ error: 'Audit bundle already exists with different ciphertext' }, 409);
+      }
+      auditBundles.delete(tradeId);
+    }
+
+    sweepExpired(nowMs);
+    if (auditBundles.size >= maxAuditBundles) {
+      return c.json({ error: 'Audit bundle store is at capacity' }, 503);
     }
 
     auditBundles.set(tradeId, { envelope: rawEnvelope, expiresAtMs });
@@ -306,7 +402,7 @@ export async function createRelayServer(
     if (!record) {
       return c.json({ error: 'Audit bundle not found' }, 404);
     }
-    if (record.expiresAtMs <= Date.now()) {
+    if (record.expiresAtMs <= now()) {
       auditBundles.delete(tradeId);
       return c.json({ error: 'Audit bundle expired' }, 404);
     }
@@ -318,7 +414,10 @@ export async function createRelayServer(
     app.route('/', options.demoRouter);
   }
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: maxWsPayloadBytes,
+  });
 
   wss.on('connection', (ws: WebSocket) => {
     const session: SocketSession = {
@@ -351,7 +450,7 @@ export async function createRelayServer(
         return;
       }
 
-      const nowMs = Date.now();
+      const nowMs = now();
 
       switch (msg.type) {
         case 'maker:register': {
@@ -359,10 +458,30 @@ export async function createRelayServer(
             sendJson(ws, {
               type: 'relay:error',
               code: 'INVALID_MAKER_ENTRY',
-              message: 'Invalid MakerDirectoryEntry payload',
+              message: 'Invalid MakerDirectoryEntry payload or key-hash mismatch',
             });
             return;
           }
+
+          const targetAddr = msg.maker.makerAddress.toLowerCase();
+          const targetKemHash = msg.maker.kemKeyHash.toLowerCase();
+          for (const other of sessions.values()) {
+            if (other.ws === ws || other.ws.readyState !== WebSocket.OPEN || !other.maker) {
+              continue;
+            }
+            if (
+              other.maker.makerAddress.toLowerCase() === targetAddr ||
+              other.maker.kemKeyHash.toLowerCase() === targetKemHash
+            ) {
+              sendJson(ws, {
+                type: 'relay:error',
+                code: 'MAKER_ALREADY_REGISTERED',
+                message: 'Maker address or KEM key hash is already registered on an active session',
+              });
+              return;
+            }
+          }
+
           session.maker = msg.maker;
           broadcastDirectory();
           return;
@@ -370,7 +489,7 @@ export async function createRelayServer(
 
         case 'taker:register': {
           const addr = msg.taker ?? msg.takerAddress;
-          if (typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr)) {
+          if (typeof addr === 'string' && ADDRESS_REGEX.test(addr)) {
             session.takerAddress = addr.toLowerCase();
           }
           if (typeof msg.kemKeyHash === 'string' && BYTES32_REGEX.test(msg.kemKeyHash)) {
@@ -421,6 +540,35 @@ export async function createRelayServer(
           }
 
           const rfqIdLower = msg.envelope.envelopeId.toLowerCase();
+          const existingRfq = activeRfqs.get(rfqIdLower);
+          if (existingRfq) {
+            if (existingRfq.expiresAtMs <= nowMs) {
+              activeRfqs.delete(rfqIdLower);
+            } else if (
+              existingRfq.takerSocket !== ws &&
+              existingRfq.takerSocket.readyState === WebSocket.OPEN
+            ) {
+              sendJson(ws, {
+                type: 'relay:error',
+                code: 'DUPLICATE_RFQ_ID',
+                message: 'RFQ ID is already active on another session',
+              });
+              return;
+            }
+          }
+
+          if (!activeRfqs.has(rfqIdLower)) {
+            sweepExpired(nowMs);
+            if (activeRfqs.size >= maxActiveRfqs) {
+              sendJson(ws, {
+                type: 'relay:error',
+                code: 'RELAY_AT_CAPACITY',
+                message: 'Active RFQ store is at capacity',
+              });
+              return;
+            }
+          }
+
           activeRfqs.set(rfqIdLower, {
             takerSocket: ws,
             envelope: msg.envelope,

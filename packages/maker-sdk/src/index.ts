@@ -17,4 +17,9 @@ export {
   type RfqHandler,
   type RogueWithdrawResult,
 } from './client.js';
-export { loadCliConfigFromEnv, runMakerCli, type MakerCliConfig } from './cli.js';
+export {
+  buildCliClientOptions,
+  loadCliConfigFromEnv,
+  runMakerCli,
+  type MakerCliConfig,
+} from './cli.js';
