@@ -1533,6 +1533,58 @@ export async function executeSettleNettedEpoch(
   };
 }
 
+export function canQueueQuoteForNetting(
+  queue: readonly NettedBatchQueueEntry[],
+  quoteEntry: DecryptedDeskQuote,
+  consumedQuoteHashes: ReadonlySet<string>,
+): { ok: true } | { ok: false; reason: string } {
+  const qHashLower = quoteEntry.verified.quoteHash.toLowerCase();
+  if (consumedQuoteHashes.has(qHashLower)) {
+    return { ok: false, reason: 'Cannot queue an already consumed quote for netting.' };
+  }
+  if (queue.some((item) => item.quoteEntry.verified.quoteHash.toLowerCase() === qHashLower)) {
+    return { ok: false, reason: 'Quote is already queued in this Netted Batch.' };
+  }
+  if (queue.length >= PROTOCOL_CONSTANTS.maxNettedFills) {
+    return {
+      ok: false,
+      reason: `Netting batch is at capacity (max ${PROTOCOL_CONSTANTS.maxNettedFills} fills).`,
+    };
+  }
+  const firstQ = queue[0]?.quoteEntry.verified.quote;
+  const nextQ = quoteEntry.verified.quote;
+  if (
+    firstQ &&
+    (firstQ.maker.toLowerCase() !== nextQ.maker.toLowerCase() ||
+      firstQ.roomId !== nextQ.roomId ||
+      firstQ.roomEpoch !== nextQ.roomEpoch)
+  ) {
+    return {
+      ok: false,
+      reason: `Netting batch is locked to ${queue[0].quoteEntry.deskName} (Room #${firstQ.roomId.toString()}, epoch ${firstQ.roomEpoch.toString()}) — clear batch to switch Maker or Room.`,
+    };
+  }
+  return { ok: true };
+}
+
+export function resolveNettingBatchTarget(
+  queue: readonly NettedBatchQueueEntry[],
+  uiRoomId: bigint,
+  uiRoomEpoch: bigint,
+  additionalLegs = 0,
+): { roomId: bigint; roomEpoch: bigint } {
+  if (queue.length + additionalLegs > PROTOCOL_CONSTANTS.maxNettedFills) {
+    throw new Error(
+      `Cannot stage ${additionalLegs} fill(s): queue (${queue.length}) + ${additionalLegs} exceeds max ${PROTOCOL_CONSTANTS.maxNettedFills} fills.`,
+    );
+  }
+  if (queue.length > 0) {
+    const firstQ = queue[0].quoteEntry.verified.quote;
+    return { roomId: firstQ.roomId, roomEpoch: firstQ.roomEpoch };
+  }
+  return { roomId: uiRoomId, roomEpoch: uiRoomEpoch };
+}
+
 export function validateDemoNettedSettlement(
   batch: NettedEpochBatch,
   balances: readonly VaultTokenBalances[],

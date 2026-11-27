@@ -20,6 +20,7 @@ import {
   CHAIN_CONFIG,
   PROTOCOL_CONSTANTS,
   QORE_DARK_DESK_ABI,
+  StaleRoomEpochError,
   TOKENS,
   computeKemKeyHash,
   computeNetDeltas,
@@ -134,6 +135,8 @@ export interface RogueWithdrawResult {
 
 export type RfqHandler = (rfq: RfqPayload, envelope: SealedEnvelope) => void | Promise<void>;
 
+const PLACEHOLDER_DESK_ADDRESS = '0x0000000000000000000000000000000000009800';
+
 export class DarkMakerClient {
   private _relayWsUrl: string;
   readonly deskName: string;
@@ -161,7 +164,10 @@ export class DarkMakerClient {
     (event: Extract<RelayWsMessage, { type: 'wiretap:event' }>) => void
   >();
   private readonly cosignedBatchIds = new Set<string>();
+  private readonly cosignedBatchNonces = new Set<bigint>();
   private readonly nettedQuoteHashes = new Set<string>();
+  private readonly nettedQuoteNonces = new Set<bigint>();
+  private readonly nettedInventoryGroupIds = new Set<bigint>();
   private readonly evmPrivateKey?: Hex;
   private readonly rpcUrl?: string;
 
@@ -472,13 +478,27 @@ export class DarkMakerClient {
     if (batch.deadline > nowSec + BigInt(PROTOCOL_CONSTANTS.maxQuoteTtlSeconds)) {
       throw new Error('Netted batch deadline exceeds MAX_QUOTE_TTL');
     }
+    if (!this.supportedRoomIds.some((id) => id === batch.roomId)) {
+      throw new Error(
+        `Unsupported roomId ${batch.roomId.toString()} for Maker ${this.deskName}`,
+      );
+    }
+    const expectedEpoch =
+      batch.roomId === 0n ? undefined : this.roomExpectedEpochs.get(batch.roomId.toString());
+    if (expectedEpoch !== undefined && batch.roomEpoch !== expectedEpoch) {
+      throw new StaleRoomEpochError(expectedEpoch, batch.roomEpoch);
+    }
     if (this.cosignedBatchIds.has(batch.batchId.toLowerCase())) {
       throw new Error(`Netted batch ${batch.batchId} has already been co-signed`);
+    }
+    if (this.cosignedBatchNonces.has(batch.nonce)) {
+      throw new Error(`Netted batch nonce ${batch.nonce.toString()} has already been co-signed`);
     }
 
     const partyALower = getAddress(batch.partyA).toLowerCase();
     const seenQuoteHashes = new Set<string>();
     const seenNonces = new Set<bigint>();
+    const seenGroupIds = new Set<bigint>();
 
     for (let i = 0; i < quotes.length; i++) {
       const rec = quotes[i];
@@ -495,6 +515,11 @@ export class DarkMakerClient {
       if (q.deadline <= nowSec) {
         throw new Error(`Quoted fill #${i} deadline has expired`);
       }
+      if (batch.deadline > q.deadline) {
+        throw new Error(
+          `Quoted fill #${i} deadline (${q.deadline.toString()}) is earlier than batch deadline (${batch.deadline.toString()})`,
+        );
+      }
 
       const expectedQHash = hashQuote(this.chainId, this.deskAddress, q).toLowerCase();
       if (rec.quoteHash.toLowerCase() !== expectedQHash) {
@@ -503,8 +528,17 @@ export class DarkMakerClient {
       if (seenQuoteHashes.has(expectedQHash) || this.nettedQuoteHashes.has(expectedQHash)) {
         throw new Error(`Quoted fill #${i} is duplicated or already netted`);
       }
-      if (seenNonces.has(q.nonce)) {
+      if (seenNonces.has(q.nonce) || this.nettedQuoteNonces.has(q.nonce)) {
         throw new Error(`Quoted fill #${i} reuses quote nonce ${q.nonce.toString()}`);
+      }
+      if (
+        q.inventoryGroupId !== 0n &&
+        (seenGroupIds.has(q.inventoryGroupId) ||
+          this.nettedInventoryGroupIds.has(q.inventoryGroupId))
+      ) {
+        throw new Error(
+          `Quoted fill #${i} reuses or conflicts on inventoryGroupId ${q.inventoryGroupId.toString()}`,
+        );
       }
 
       if (computePqcKeyHash(rec.makerPublicKeyHex).toLowerCase() !== this.pqcKeyHash.toLowerCase()) {
@@ -521,6 +555,9 @@ export class DarkMakerClient {
 
       seenQuoteHashes.add(expectedQHash);
       seenNonces.add(q.nonce);
+      if (q.inventoryGroupId !== 0n) {
+        seenGroupIds.add(q.inventoryGroupId);
+      }
     }
 
     const expectedCalc = computeNetDeltas(
@@ -538,6 +575,7 @@ export class DarkMakerClient {
       expectedCalc.deltas.map((d) => [getAddress(d.token).toLowerCase(), d]),
     );
     const seenDeltaTokens = new Set<string>();
+    const makerLower = this.makerAddress.toLowerCase();
     for (const d of batch.deltas) {
       const tokKey = getAddress(d.token).toLowerCase();
       if (seenDeltaTokens.has(tokKey)) {
@@ -553,6 +591,60 @@ export class DarkMakerClient {
       ) {
         throw new Error(`Netted delta mismatch for token ${d.token}: refusing to blind-sign`);
       }
+      if (getAddress(d.from).toLowerCase() === makerLower) {
+        const available = this.getInventory(d.token);
+        if (available < d.amount) {
+          throw new Error(
+            `Insufficient Maker inventory for outgoing net delta on ${d.token}: required ${d.amount.toString()}, available ${available.toString()}`,
+          );
+        }
+      }
+    }
+
+    if (this.rpcUrl && this.deskAddress.toLowerCase() !== PLACEHOLDER_DESK_ADDRESS) {
+      const chain = defineChain({
+        id: this.chainId,
+        name: CHAIN_CONFIG.name,
+        nativeCurrency: { name: 'QOR', symbol: 'QOR', decimals: 18 },
+        rpcUrls: { default: { http: [this.rpcUrl] } },
+        blockExplorers: {
+          default: { name: 'QoreChain Explorer', url: CHAIN_CONFIG.explorerUrl },
+        },
+      });
+      const publicClient = createPublicClient({
+        chain,
+        transport: http(this.rpcUrl),
+      });
+      const bytecode = await publicClient.getCode({ address: this.deskAddress });
+      if (bytecode && bytecode !== '0x') {
+        for (let i = 0; i < quotes.length; i++) {
+          const q = quotes[i].quote;
+          const nonceUsedOnchain = (await publicClient.readContract({
+            address: this.deskAddress,
+            abi: QORE_DARK_DESK_ABI,
+            functionName: 'usedNonces',
+            args: [this.makerAddress, q.nonce],
+          })) as boolean;
+          if (nonceUsedOnchain) {
+            throw new Error(
+              `Quoted fill #${i} nonce ${q.nonce.toString()} is already consumed on-chain`,
+            );
+          }
+          if (q.inventoryGroupId !== 0n) {
+            const groupUsedOnchain = (await publicClient.readContract({
+              address: this.deskAddress,
+              abi: QORE_DARK_DESK_ABI,
+              functionName: 'groupConsumed',
+              args: [this.makerAddress, q.inventoryGroupId],
+            })) as boolean;
+            if (groupUsedOnchain) {
+              throw new Error(
+                `Quoted fill #${i} inventoryGroupId ${q.inventoryGroupId.toString()} is already consumed on-chain`,
+              );
+            }
+          }
+        }
+      }
     }
 
     const signed = signNettedBatch(
@@ -564,8 +656,20 @@ export class DarkMakerClient {
     );
 
     this.cosignedBatchIds.add(batch.batchId.toLowerCase());
+    this.cosignedBatchNonces.add(batch.nonce);
     for (const qHash of seenQuoteHashes) {
       this.nettedQuoteHashes.add(qHash);
+    }
+    for (const qNonce of seenNonces) {
+      this.nettedQuoteNonces.add(qNonce);
+    }
+    for (const groupId of seenGroupIds) {
+      this.nettedInventoryGroupIds.add(groupId);
+    }
+    for (const rec of quotes) {
+      if (rec.quote.inventoryGroupId !== 0n) {
+        this.pricing.markGroupConsumed(rec.quote.makerToken, rec.quote.inventoryGroupId);
+      }
     }
 
     const cosignPayload: NettingCosignPayload = {

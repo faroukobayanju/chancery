@@ -57,6 +57,7 @@ import {
   assertQuoteNotConsumed,
   buildDemoSeededVaultBalances,
   buildRandomRfqId,
+  canQueueQuoteForNetting,
   computeTrancheSchedule,
   cosignNettedBatchWithSandboxMaker,
   depositErc20ToVault,
@@ -81,6 +82,7 @@ import {
   readTrancheEscrow,
   readVaultBalances,
   registerDeskPqcKeyTx,
+  resolveNettingBatchTarget,
   sortQuotesByBestPrice,
   triggerDemoRogueWithdraw,
   validateChunkBps,
@@ -1549,32 +1551,13 @@ export default function HomePage() {
 
   const handleQueueQuoteForNetting = (quoteEntry: DecryptedDeskQuote) => {
     if (!activeRfq) return;
-    const qHashLower = quoteEntry.verified.quoteHash.toLowerCase();
-    if (consumedQuoteHashes.has(qHashLower)) {
-      setDeskError('Cannot queue an already consumed quote for netting.');
-      return;
-    }
-    if (
-      nettingQueue.some(
-        (item) => item.quoteEntry.verified.quoteHash.toLowerCase() === qHashLower,
-      )
-    ) {
-      return;
-    }
-    const firstQ = nettingQueue[0]?.quoteEntry.verified.quote;
-    const nextQ = quoteEntry.verified.quote;
-    if (
-      firstQ &&
-      (firstQ.maker.toLowerCase() !== nextQ.maker.toLowerCase() ||
-        firstQ.roomId !== nextQ.roomId ||
-        firstQ.roomEpoch !== nextQ.roomEpoch)
-    ) {
-      setDeskError(
-        `Netting batch is locked to ${nettingQueue[0].quoteEntry.deskName} (Room #${firstQ.roomId.toString()}) — clear batch to switch Maker.`,
-      );
+    const check = canQueueQuoteForNetting(nettingQueue, quoteEntry, consumedQuoteHashes);
+    if (!check.ok) {
+      setDeskError(check.reason);
       return;
     }
 
+    const qHashLower = quoteEntry.verified.quoteHash.toLowerCase();
     const allQuotesFromRound: AuditQuoteRecord[] = rankedQuotes.map((entry) => ({
       quote: entry.verified.quote,
       quoteHash: entry.verified.quoteHash,
@@ -1583,15 +1566,18 @@ export default function HomePage() {
       selected: entry.verified.quoteHash.toLowerCase() === qHashLower,
     }));
 
-    setNettingQueue((prev) => [
-      ...prev,
-      {
-        id: qHashLower,
-        quoteEntry,
-        rfq: activeRfq,
-        allQuotesFromRound,
-      },
-    ]);
+    setNettingQueue((prev) => {
+      if (prev.length >= PROTOCOL_CONSTANTS.maxNettedFills) return prev;
+      return [
+        ...prev,
+        {
+          id: qHashLower,
+          quoteEntry,
+          rfq: activeRfq,
+          allQuotesFromRound,
+        },
+      ];
+    });
     invalidateNettedSigningState();
   };
 
@@ -1624,11 +1610,22 @@ export default function HomePage() {
         { takerToken: fEth.address, makerToken: fUsd.address, takerAmount: 2n * 10n ** 18n },
       ];
 
+      const { roomId: targetRoomId, roomEpoch: targetRoomEpoch } = resolveNettingBatchTarget(
+        nettingQueue,
+        roomId,
+        effectiveRoomEpoch,
+        sampleLegs.length,
+      );
+
       const existingMakerLower = nettingQueue[0]?.quoteEntry.verified.quote.maker.toLowerCase();
-      const preferredAtlas = makers.find((m) =>
+      const targetRoomStr = targetRoomId.toString();
+      const roomCompatibleMakers = makers.filter(
+        (m) => m.supportedRoomIds.length === 0 || m.supportedRoomIds.includes(targetRoomStr),
+      );
+      const preferredAtlas = roomCompatibleMakers.find((m) =>
         m.deskName.toLowerCase().includes('atlas'),
       );
-      const selectedMakerPool = makers.filter((m) =>
+      const selectedMakerPool = roomCompatibleMakers.filter((m) =>
         selectedMakerAddresses.includes(m.makerAddress.toLowerCase()),
       );
       const targetMakerEntry =
@@ -1637,7 +1634,7 @@ export default function HomePage() {
           : undefined) ??
         preferredAtlas ??
         selectedMakerPool[0] ??
-        makers[0];
+        roomCompatibleMakers[0];
       if (!targetMakerEntry) {
         throw new Error('No Maker desk available to stage offsetting sample fills.');
       }
@@ -1657,8 +1654,8 @@ export default function HomePage() {
         const nowSec = Math.floor(Date.now() / 1000);
         const rfq: RfqPayload = {
           rfqId: buildRandomRfqId(),
-          roomId,
-          roomEpoch: effectiveRoomEpoch,
+          roomId: targetRoomId,
+          roomEpoch: targetRoomEpoch,
           taker: activeAddress,
           takerToken: leg.takerToken,
           takerAmount: leg.takerAmount,
@@ -1671,7 +1668,7 @@ export default function HomePage() {
         const rfqEnvelope = await sealRfqEnvelope(
           rfq,
           [targetRecipient],
-          roomId !== 0n ? auditorIdentity.kemRecipient : undefined,
+          targetRoomId !== 0n ? auditorIdentity.kemRecipient : undefined,
         );
 
         let matchedQuote: DecryptedDeskQuote | undefined;
@@ -1739,7 +1736,7 @@ export default function HomePage() {
               takerKemKeys,
               CHAIN_CONFIG.evmChainId,
               DEFAULT_DESK_ADDRESS,
-              roomId === 0n ? undefined : effectiveRoomEpoch,
+              targetRoomId === 0n ? undefined : targetRoomEpoch,
             );
             decrypted.push({
               id: `${verified.quote.maker.toLowerCase()}-${verified.quote.nonce.toString()}`,
@@ -1783,7 +1780,7 @@ export default function HomePage() {
       setNettingQueue((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         const additions = stagedEntries.filter((e) => !seen.has(e.id));
-        return [...prev, ...additions];
+        return [...prev, ...additions].slice(0, PROTOCOL_CONSTANTS.maxNettedFills);
       });
       invalidateNettedSigningState();
       setIsNettingDrawerOpen(true);

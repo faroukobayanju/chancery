@@ -1,10 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { toHex, type Address, type Hex } from 'viem';
+import { createServer } from 'node:http';
+import { encodeFunctionResult, getAddress, toFunctionSelector, toHex, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
+  CHAIN_CONFIG,
   PQC_CONSTANTS,
   PROTOCOL_CONSTANTS,
+  QORE_DARK_DESK_ABI,
   TOKENS,
+  computeNetDeltas,
+  hashQuote,
+  signAndSealQuote,
+  unsealAndVerifyQuote,
+  type NettedEpochBatch,
+  type NettingProposalPayload,
+  type Quote,
   type RfqPayload,
 } from '@qoredark/shared';
 import { sealKeysFromSeed, recipientOf } from '@qorechain/qoreseal';
@@ -375,5 +385,277 @@ describe('QoreDark Maker SDK — PricingEngine', () => {
         MAKER_ADDRESS: '0x1111111111111111111111111111111111111111',
       }),
     ).toThrow(/does not match MAKER_PRIVATE_KEY/);
+  });
+
+  it('enforces quote deadline cap, inventoryGroupId & batch.nonce exclusion, room/epoch, Maker inventory, and on-chain nonce/group checks in cosignNettedBatchProposal', async () => {
+    const id = deriveMakerKeysFromSeed('test:netting-hardening-maker');
+    const takerKem = sealKeysFromSeed(deterministicSeed(88));
+    const takerAddr = '0x2222222222222222222222222222222222222222' as Address;
+    const deskAddr = '0x0000000000000000000000000000000000009800' as Address;
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+    const makeClient = (opts?: {
+      supportedRoomIds?: bigint[];
+      roomExpectedEpochs?: Record<string, bigint>;
+      inventory?: Partial<Record<Address, bigint>>;
+      deskAddress?: Address;
+      rpcUrl?: string;
+    }) =>
+      new DarkMakerClient({
+        relayUrl: 'http://127.0.0.1:8787',
+        deskName: 'Hardened Netting Maker',
+        makerAddress: id.address,
+        deskAddress: opts?.deskAddress ?? deskAddr,
+        chainId: CHAIN_CONFIG.evmChainId,
+        kemKeys: id.kemKeys,
+        pqcKeys: id.pqcKeys,
+        supportedRoomIds: opts?.supportedRoomIds ?? [0n, 1n],
+        roomExpectedEpochs: opts?.roomExpectedEpochs ?? { '1': 1n },
+        inventory: opts?.inventory ?? {
+          [TOKENS.fUSD.address]: 100_000n * 10n ** 6n,
+          [TOKENS.fETH.address]: 50n * 10n ** 18n,
+        },
+        rpcUrl: opts?.rpcUrl,
+      });
+
+    const signQuoteRecord = async (q: Quote, overrideDesk = deskAddr) => {
+      const env = await signAndSealQuote(
+        q,
+        CHAIN_CONFIG.evmChainId,
+        overrideDesk,
+        id.pqcKeys.secretKey,
+        id.pqcKeys.publicKey,
+        recipientOf(takerKem),
+      );
+      const verified = await unsealAndVerifyQuote(
+        env,
+        takerKem,
+        CHAIN_CONFIG.evmChainId,
+        overrideDesk,
+        q.roomId === 0n ? undefined : q.roomEpoch,
+      );
+      return {
+        quote: verified.quote,
+        quoteHash: verified.quoteHash,
+        makerSignatureHex: verified.makerSignatureHex,
+        makerPublicKeyHex: verified.makerPublicKeyHex,
+        selected: true,
+      };
+    };
+
+    const buildProposal = async (
+      q1: Quote,
+      q2: Quote,
+      batchOverrides: Partial<NettedEpochBatch> = {},
+      overrideDesk = deskAddr,
+    ): Promise<NettingProposalPayload> => {
+      const r1 = await signQuoteRecord(q1, overrideDesk);
+      const r2 = await signQuoteRecord(q2, overrideDesk);
+      const calc = computeNetDeltas([r1.quote, r2.quote], takerAddr, id.address);
+      const batch: NettedEpochBatch = {
+        batchId: batchOverrides.batchId ?? (`0x${'a1'.repeat(32)}` as Hex),
+        roomId: batchOverrides.roomId ?? q1.roomId,
+        roomEpoch: batchOverrides.roomEpoch ?? q1.roomEpoch,
+        partyA: takerAddr,
+        partyB: getAddress(id.address),
+        deadline: batchOverrides.deadline ?? nowSec + 120n,
+        nonce: batchOverrides.nonce ?? 700n,
+        fillCount: 2,
+        auditBundleHash: `0x${'b2'.repeat(32)}` as Hex,
+        deltas: batchOverrides.deltas ?? calc.deltas,
+      };
+      return {
+        version: 1,
+        kind: 'netting-propose',
+        batch,
+        quotes: [r1, r2],
+        takerKemRecipient: recipientOf(takerKem),
+        createdAt: Number(nowSec),
+      };
+    };
+
+    const baseQ1: Quote = {
+      rfqId: `0x${'11'.repeat(32)}`,
+      roomId: 1n,
+      roomEpoch: 1n,
+      maker: id.address,
+      taker: takerAddr,
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 32_000n * 10n ** 6n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      deadline: nowSec + 120n,
+      nonce: 11n,
+      inventoryGroupId: 501n,
+    };
+    const baseQ2: Quote = {
+      rfqId: `0x${'22'.repeat(32)}`,
+      roomId: 1n,
+      roomEpoch: 1n,
+      maker: id.address,
+      taker: takerAddr,
+      makerToken: TOKENS.fETH.address,
+      makerAmount: 6n * 10n ** 18n,
+      takerToken: TOKENS.fUSD.address,
+      takerAmount: 19_000n * 10n ** 6n,
+      deadline: nowSec + 120n,
+      nonce: 12n,
+      inventoryGroupId: 502n,
+    };
+
+    // 1. batch.deadline > q.deadline MUST reject (prevent extending 10s quote into 200s free option)
+    const client1 = makeClient();
+    const shortDeadlineProp = await buildProposal(
+      { ...baseQ1, deadline: nowSec + 10n },
+      baseQ2,
+      { deadline: nowSec + 200n },
+    );
+    await expect(client1.cosignNettedBatchProposal(shortDeadlineProp)).rejects.toThrow(/deadline/i);
+
+    // 2. Sibling quotes sharing non-zero inventoryGroupId inside one batch MUST reject
+    const sharedGroupProp = await buildProposal(
+      { ...baseQ1, inventoryGroupId: 777n },
+      { ...baseQ2, inventoryGroupId: 777n },
+    );
+    await expect(client1.cosignNettedBatchProposal(sharedGroupProp)).rejects.toThrow(/inventoryGroupId/i);
+
+    // 3. Unsupported roomId and stale roomEpoch MUST reject directly on cosignNettedBatchProposal
+    const unsupportedRoomClient = makeClient({ supportedRoomIds: [0n] });
+    const room1Prop = await buildProposal(baseQ1, baseQ2);
+    await expect(unsupportedRoomClient.cosignNettedBatchProposal(room1Prop)).rejects.toThrow(
+      /room/i,
+    );
+
+    const staleEpochClient = makeClient({ supportedRoomIds: [1n], roomExpectedEpochs: { '1': 2n } });
+    await expect(staleEpochClient.cosignNettedBatchProposal(room1Prop)).rejects.toThrow(
+      /epoch/i,
+    );
+
+    // 4. Insufficient Maker inventory for outgoing net delta (13,000 fUSD > 5,000 fUSD) MUST reject
+    const lowInvClient = makeClient({
+      inventory: {
+        [TOKENS.fUSD.address]: 5_000n * 10n ** 6n,
+        [TOKENS.fETH.address]: 50n * 10n ** 18n,
+      },
+    });
+    await expect(lowInvClient.cosignNettedBatchProposal(room1Prop)).rejects.toThrow(/inventory/i);
+
+    // 5. Valid co-sign succeeds, then reusing inventoryGroupId OR batch.nonce OR q.nonce in a second batch MUST reject
+    const validRes = await client1.cosignNettedBatchProposal(room1Prop);
+    expect(validRes.cosignPayload.batchId).toBe(room1Prop.batch.batchId);
+
+    const reusedGroupProp = await buildProposal(
+      { ...baseQ1, nonce: 21n, inventoryGroupId: 501n },
+      { ...baseQ2, nonce: 22n, inventoryGroupId: 503n },
+      { batchId: `0x${'a2'.repeat(32)}` as Hex, nonce: 701n },
+    );
+    await expect(client1.cosignNettedBatchProposal(reusedGroupProp)).rejects.toThrow(
+      /inventoryGroupId/i,
+    );
+
+    const reusedBatchNonceProp = await buildProposal(
+      { ...baseQ1, nonce: 23n, inventoryGroupId: 504n },
+      { ...baseQ2, nonce: 24n, inventoryGroupId: 505n },
+      { batchId: `0x${'a3'.repeat(32)}` as Hex, nonce: 700n },
+    );
+    await expect(client1.cosignNettedBatchProposal(reusedBatchNonceProp)).rejects.toThrow(
+      /nonce/i,
+    );
+
+    // 6. On-chain usedNonces / groupConsumed check via RPC rejects already-consumed on-chain quote
+    const deployedDesk = '0x1234567890123456789012345678901234567890' as Address;
+    const usedNoncesAbi = QORE_DARK_DESK_ABI.find(
+      (e) => e.type === 'function' && e.name === 'usedNonces',
+    )!;
+    const groupConsumedAbi = QORE_DARK_DESK_ABI.find(
+      (e) => e.type === 'function' && e.name === 'groupConsumed',
+    )!;
+    const usedNoncesSelector = toFunctionSelector(usedNoncesAbi);
+    const groupConsumedSelector = toFunctionSelector(groupConsumedAbi);
+
+    let mockGroupConsumed = false;
+    let mockUsedNonce = true;
+    const rpcServer = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        const parsed = JSON.parse(body) as
+          | { id: number; method: string; params?: unknown[] }
+          | Array<{ id: number; method: string; params?: unknown[] }>;
+        const handleOne = (rpc: { id: number; method: string; params?: unknown[] }) => {
+          if (rpc.method === 'eth_chainId') {
+            return { jsonrpc: '2.0', id: rpc.id, result: '0x2648' };
+          }
+          if (rpc.method === 'eth_getCode') {
+            return { jsonrpc: '2.0', id: rpc.id, result: '0x6080604052' };
+          }
+          if (rpc.method === 'eth_call') {
+            const callObj = rpc.params?.[0] as { data?: Hex } | undefined;
+            const selector = callObj?.data?.slice(0, 10).toLowerCase();
+            if (selector === usedNoncesSelector.toLowerCase()) {
+              return {
+                jsonrpc: '2.0',
+                id: rpc.id,
+                result: encodeFunctionResult({
+                  abi: QORE_DARK_DESK_ABI,
+                  functionName: 'usedNonces',
+                  result: mockUsedNonce,
+                }),
+              };
+            }
+            if (selector === groupConsumedSelector.toLowerCase()) {
+              return {
+                jsonrpc: '2.0',
+                id: rpc.id,
+                result: encodeFunctionResult({
+                  abi: QORE_DARK_DESK_ABI,
+                  functionName: 'groupConsumed',
+                  result: mockGroupConsumed,
+                }),
+              };
+            }
+          }
+          return { jsonrpc: '2.0', id: rpc.id, result: '0x' };
+        };
+        const out = Array.isArray(parsed) ? parsed.map(handleOne) : handleOne(parsed);
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(out));
+      });
+    });
+
+    await new Promise<void>((resolve) => rpcServer.listen(0, '127.0.0.1', resolve));
+    const port = (rpcServer.address() as { port: number }).port;
+    const rpcUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const rpcClient = makeClient({ deskAddress: deployedDesk, rpcUrl });
+      const rpcProp = await buildProposal(
+        { ...baseQ1, nonce: 31n, inventoryGroupId: 601n },
+        { ...baseQ2, nonce: 32n, inventoryGroupId: 602n },
+        { batchId: `0x${'a4'.repeat(32)}` as Hex, nonce: 702n },
+        deployedDesk,
+      );
+
+      // usedNonces == true MUST reject
+      await expect(rpcClient.cosignNettedBatchProposal(rpcProp)).rejects.toThrow(/on-chain/i);
+
+      // usedNonces == false, groupConsumed == true MUST reject
+      mockUsedNonce = false;
+      mockGroupConsumed = true;
+      await expect(rpcClient.cosignNettedBatchProposal(rpcProp)).rejects.toThrow(/on-chain/i);
+
+      // Both false -> co-signs cleanly
+      mockGroupConsumed = false;
+      const rpcRes = await rpcClient.cosignNettedBatchProposal(rpcProp);
+      expect(rpcRes.cosignPayload.batchId).toBe(rpcProp.batch.batchId);
+      // Confirm hashQuote still matches expectations
+      expect(hashQuote(CHAIN_CONFIG.evmChainId, deployedDesk, rpcProp.quotes[0].quote)).toBe(
+        rpcProp.quotes[0].quoteHash,
+      );
+    } finally {
+      await new Promise<void>((resolve) => rpcServer.close(() => resolve()));
+    }
   });
 });

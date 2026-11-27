@@ -39,6 +39,7 @@ import {
   assertQuoteNotConsumed,
   attemptRivalDecryption,
   buildDemoSeededVaultBalances,
+  canQueueQuoteForNetting,
   computeTrancheSchedule,
   cosignNettedBatchWithSandboxMaker,
   executeOpenTrancheEscrow,
@@ -49,12 +50,14 @@ import {
   getSandboxMakerDirectory,
   inspectAuditBundle,
   readProtocolFeeBps,
+  resolveNettingBatchTarget,
   runLocalPqcRfqRound,
   sortQuotesByBestPrice,
   validateChunkBps,
   validateDeliveredQuote,
   validateDemoSettlement,
   validateMinBlockInterval,
+  type NettedBatchQueueEntry,
 } from '../lib/deskClient';
 
 function makeStubVerifiedQuote(overrides: {
@@ -1013,5 +1016,70 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
       fillCount: 2,
       deltaCount: 2,
     });
+  });
+
+  it('resolveNettingBatchTarget and canQueueQuoteForNetting preserve roomId/roomEpoch and enforce 64-fill cap', () => {
+    const taker = getDemoTakerIdentity();
+    const makerA: Address = '0x1111111111111111111111111111111111111111';
+    const makerB: Address = '0x3333333333333333333333333333333333333333';
+    const baseRfq: RfqPayload = {
+      rfqId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      roomId: 0n,
+      roomEpoch: 0n,
+      taker: taker.address,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      makerToken: TOKENS.fUSD.address,
+      deadline: 1_800_000_300n,
+      takerKemRecipient: taker.kemRecipient,
+    };
+
+    const makeQueueItem = (idx: number, roomId = 0n, roomEpoch = 0n, maker = makerA): NettedBatchQueueEntry => {
+      const verified = makeStubVerifiedQuote({
+        maker,
+        makerAmount: 32_000n * 10n ** 6n,
+        takerAmount: 10n * 10n ** 18n,
+        nonce: BigInt(idx + 1),
+      });
+      verified.quote.roomId = roomId;
+      verified.quote.roomEpoch = roomEpoch;
+      return {
+        id: `${verified.quoteHash.toLowerCase()}-${idx}`,
+        quoteEntry: {
+          id: `q-${idx}`,
+          deskName: 'Atlas Tight Desk',
+          verified,
+          envelope: {} as never,
+          receivedAtMs: 1_700_000_000_000,
+        },
+        rfq: { ...baseRfq, roomId, roomEpoch },
+        allQuotesFromRound: [],
+      };
+    };
+
+    // Empty queue uses UI roomId/roomEpoch
+    expect(resolveNettingBatchTarget([], 1n, 3n, 3)).toEqual({ roomId: 1n, roomEpoch: 3n });
+
+    // Non-empty Room 0 queue MUST inherit Room 0 / Epoch 0 even if UI toggled to Room 1 / Epoch 2
+    const room0Queue = [makeQueueItem(0, 0n, 0n)];
+    expect(resolveNettingBatchTarget(room0Queue, 1n, 2n, 3)).toEqual({
+      roomId: 0n,
+      roomEpoch: 0n,
+    });
+
+    // Queue + 3 sample legs > 64 MUST throw cleanly
+    const queue62 = Array.from({ length: 62 }, (_, i) => makeQueueItem(i, 0n, 0n));
+    expect(() => resolveNettingBatchTarget(queue62, 0n, 0n, 3)).toThrow(/64/);
+
+    // canQueueQuoteForNetting blocks room mismatch, maker mismatch, and 64-fill cap
+    const room1Candidate = makeQueueItem(99, 1n, 1n, makerA).quoteEntry;
+    expect(canQueueQuoteForNetting(room0Queue, room1Candidate, new Set()).ok).toBe(false);
+
+    const otherMakerCandidate = makeQueueItem(100, 0n, 0n, makerB).quoteEntry;
+    expect(canQueueQuoteForNetting(room0Queue, otherMakerCandidate, new Set()).ok).toBe(false);
+
+    const queue64 = Array.from({ length: 64 }, (_, i) => makeQueueItem(i, 0n, 0n));
+    const validExtraCandidate = makeQueueItem(101, 0n, 0n, makerA).quoteEntry;
+    expect(canQueueQuoteForNetting(queue64, validExtraCandidate, new Set()).ok).toBe(false);
   });
 });
