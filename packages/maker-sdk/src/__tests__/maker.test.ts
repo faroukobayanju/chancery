@@ -658,4 +658,222 @@ describe('QoreDark Maker SDK — PricingEngine', () => {
       await new Promise<void>((resolve) => rpcServer.close(() => resolve()));
     }
   });
+
+  it('serializes concurrent cosignNettedBatchProposal calls across async RPC latency to prevent TOCTOU double-cosigning', async () => {
+    const id = deriveMakerKeysFromSeed('test:netting-toctou-maker');
+    const takerKem = sealKeysFromSeed(deterministicSeed(89));
+    const takerAddr = '0x2222222222222222222222222222222222222222' as Address;
+    const deployedDesk = '0x1234567890123456789012345678901234567890' as Address;
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+    const usedNoncesAbi = QORE_DARK_DESK_ABI.find(
+      (e) => e.type === 'function' && e.name === 'usedNonces',
+    )!;
+    const groupConsumedAbi = QORE_DARK_DESK_ABI.find(
+      (e) => e.type === 'function' && e.name === 'groupConsumed',
+    )!;
+    const usedNoncesSelector = toFunctionSelector(usedNoncesAbi).toLowerCase();
+    const groupConsumedSelector = toFunctionSelector(groupConsumedAbi).toLowerCase();
+
+    const rpcServer = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        const parsed = JSON.parse(body) as
+          | { id: number; method: string; params?: unknown[] }
+          | Array<{ id: number; method: string; params?: unknown[] }>;
+        const handleOne = (rpc: { id: number; method: string; params?: unknown[] }) => {
+          if (rpc.method === 'eth_chainId') {
+            return { jsonrpc: '2.0', id: rpc.id, result: '0x2648' };
+          }
+          if (rpc.method === 'eth_getCode') {
+            return { jsonrpc: '2.0', id: rpc.id, result: '0x6080604052' };
+          }
+          if (rpc.method === 'eth_call') {
+            const callObj = rpc.params?.[0] as { data?: Hex } | undefined;
+            const selector = callObj?.data?.slice(0, 10).toLowerCase();
+            if (selector === usedNoncesSelector) {
+              return {
+                jsonrpc: '2.0',
+                id: rpc.id,
+                result: encodeFunctionResult({
+                  abi: QORE_DARK_DESK_ABI,
+                  functionName: 'usedNonces',
+                  result: false,
+                }),
+              };
+            }
+            if (selector === groupConsumedSelector) {
+              return {
+                jsonrpc: '2.0',
+                id: rpc.id,
+                result: encodeFunctionResult({
+                  abi: QORE_DARK_DESK_ABI,
+                  functionName: 'groupConsumed',
+                  result: false,
+                }),
+              };
+            }
+          }
+          return { jsonrpc: '2.0', id: rpc.id, result: '0x' };
+        };
+
+        // Deliberate async RPC delay so concurrent calls overlap without cosignLock
+        setTimeout(() => {
+          const out = Array.isArray(parsed) ? parsed.map(handleOne) : handleOne(parsed);
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify(out));
+        }, 40);
+      });
+    });
+
+    await new Promise<void>((resolve) => rpcServer.listen(0, '127.0.0.1', resolve));
+    const port = (rpcServer.address() as { port: number }).port;
+    const rpcUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const client = new DarkMakerClient({
+        relayUrl: 'http://127.0.0.1:8787',
+        deskName: 'Concurrent RPC Maker',
+        makerAddress: id.address,
+        deskAddress: deployedDesk,
+        chainId: CHAIN_CONFIG.evmChainId,
+        kemKeys: id.kemKeys,
+        pqcKeys: id.pqcKeys,
+        supportedRoomIds: [0n, 1n],
+        roomExpectedEpochs: { '1': 1n },
+        inventory: {
+          [TOKENS.fUSD.address]: 200_000n * 10n ** 6n,
+          [TOKENS.fETH.address]: 100n * 10n ** 18n,
+        },
+        rpcUrl,
+      });
+
+      const makeSignedRecord = async (q: Quote) => {
+        const env = await signAndSealQuote(
+          q,
+          CHAIN_CONFIG.evmChainId,
+          deployedDesk,
+          id.pqcKeys.secretKey,
+          id.pqcKeys.publicKey,
+          recipientOf(takerKem),
+        );
+        const verified = await unsealAndVerifyQuote(
+          env,
+          takerKem,
+          CHAIN_CONFIG.evmChainId,
+          deployedDesk,
+          q.roomId === 0n ? undefined : q.roomEpoch,
+        );
+        return {
+          quote: verified.quote,
+          quoteHash: verified.quoteHash,
+          makerSignatureHex: verified.makerSignatureHex,
+          makerPublicKeyHex: verified.makerPublicKeyHex,
+          selected: true,
+        };
+      };
+
+      const buildProp = async (
+        q1: Quote,
+        q2: Quote,
+        batchId: Hex,
+        batchNonce: bigint,
+        deadline = nowSec + 120n,
+      ): Promise<NettingProposalPayload> => {
+        const r1 = await makeSignedRecord(q1);
+        const r2 = await makeSignedRecord(q2);
+        const calc = computeNetDeltas([r1.quote, r2.quote], takerAddr, id.address);
+        return {
+          version: 1,
+          kind: 'netting-propose',
+          batch: {
+            batchId,
+            roomId: 1n,
+            roomEpoch: 1n,
+            partyA: takerAddr,
+            partyB: getAddress(id.address),
+            deadline,
+            nonce: batchNonce,
+            fillCount: 2,
+            auditBundleHash: `0x${'c2'.repeat(32)}` as Hex,
+            deltas: calc.deltas,
+          },
+          quotes: [r1, r2],
+          takerKemRecipient: recipientOf(takerKem),
+          createdAt: Number(nowSec),
+        };
+      };
+
+      const sharedQuote: Quote = {
+        rfqId: `0x${'31'.repeat(32)}`,
+        roomId: 1n,
+        roomEpoch: 1n,
+        maker: id.address,
+        taker: takerAddr,
+        makerToken: TOKENS.fUSD.address,
+        makerAmount: 32_000n * 10n ** 6n,
+        takerToken: TOKENS.fETH.address,
+        takerAmount: 10n * 10n ** 18n,
+        deadline: nowSec + 120n,
+        nonce: 901n,
+        inventoryGroupId: 9001n,
+      };
+      // Second proposal uses a fresh second leg & distinct batchId/batch.nonce, but shares the same quote nonce/group
+      const siblingQuote1: Quote = {
+        rfqId: `0x${'32'.repeat(32)}`,
+        roomId: 1n,
+        roomEpoch: 1n,
+        maker: id.address,
+        taker: takerAddr,
+        makerToken: TOKENS.fETH.address,
+        makerAmount: 6n * 10n ** 18n,
+        takerToken: TOKENS.fUSD.address,
+        takerAmount: 19_000n * 10n ** 6n,
+        deadline: nowSec + 120n,
+        nonce: 902n,
+        inventoryGroupId: 9002n,
+      };
+      const sharedQuoteReusedNonceGroup: Quote = {
+        ...sharedQuote,
+        rfqId: `0x${'33'.repeat(32)}`,
+        makerAmount: 31_500n * 10n ** 6n,
+      };
+      const siblingQuote2: Quote = {
+        ...siblingQuote1,
+        rfqId: `0x${'34'.repeat(32)}`,
+        nonce: 903n,
+        inventoryGroupId: 9003n,
+      };
+
+      const batch1 = await buildProp(sharedQuote, siblingQuote1, `0x${'d1'.repeat(32)}` as Hex, 1001n);
+      const batch2 = await buildProp(
+        sharedQuoteReusedNonceGroup,
+        siblingQuote2,
+        `0x${'d2'.repeat(32)}` as Hex,
+        1002n,
+      );
+
+      const results = await Promise.allSettled([
+        client.cosignNettedBatchProposal(batch1),
+        client.cosignNettedBatchProposal(batch2),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      const rejected = results.filter((r) => r.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+
+      // Lock must also be cleanly released after rejection so an unrelated batch still co-signs
+      const independent1: Quote = { ...sharedQuote, rfqId: `0x${'35'.repeat(32)}`, nonce: 904n, inventoryGroupId: 9004n };
+      const independent2: Quote = { ...siblingQuote1, rfqId: `0x${'36'.repeat(32)}`, nonce: 905n, inventoryGroupId: 9005n };
+      const batch3 = await buildProp(independent1, independent2, `0x${'d3'.repeat(32)}` as Hex, 1003n);
+      const res3 = await client.cosignNettedBatchProposal(batch3);
+      expect(res3.cosignPayload.batchId).toBe(batch3.batch.batchId);
+    } finally {
+      await new Promise<void>((resolve) => rpcServer.close(() => resolve()));
+    }
+  });
 });

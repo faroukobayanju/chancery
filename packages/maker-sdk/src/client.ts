@@ -174,6 +174,7 @@ export class DarkMakerClient {
   private nextNonce: bigint;
   private ws: WebSocket | null = null;
   private connectingPromise: Promise<void> | null = null;
+  private cosignLock: Promise<void> = Promise.resolve();
 
   constructor(options: DarkMakerClientOptions) {
     this._relayWsUrl = normalizeRelayWsUrl(options.relayUrl);
@@ -435,8 +436,27 @@ export class DarkMakerClient {
    * Validates an unsealed bilateral netting proposal (`quotes` all genuinely ML-DSA-87 signed by this Maker,
    * exact `computeNetDeltas` parity with `batch.deltas`, unexpired deadlines, zero duplicate quotes/nonces),
    * signs `hashNettedBatch` with Maker's `ML-DSA-87` key, and returns a sealed `netting:cosign` envelope.
+   * Serialized via `cosignLock` to eliminate async TOCTOU races across RPC checks and state commits.
    */
   async cosignNettedBatchProposal(
+    proposal: NettingProposalPayload,
+    auditorOverride?: KemRecipient,
+  ): Promise<{ cosignPayload: NettingCosignPayload; envelope: SerializedSealedEnvelope }> {
+    const prevLock = this.cosignLock;
+    let releaseLock!: () => void;
+    this.cosignLock = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+
+    await prevLock;
+    try {
+      return await this.executeCosignNettedBatchProposal(proposal, auditorOverride);
+    } finally {
+      releaseLock();
+    }
+  }
+
+  private async executeCosignNettedBatchProposal(
     proposal: NettingProposalPayload,
     auditorOverride?: KemRecipient,
   ): Promise<{ cosignPayload: NettingCosignPayload; envelope: SerializedSealedEnvelope }> {
