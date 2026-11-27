@@ -68,6 +68,12 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         uint256 amount;
     }
 
+    struct ConsumedQuoteRef {
+        address maker;
+        uint64 nonce;
+        uint64 inventoryGroupId;
+    }
+
     struct NettedEpochBatch {
         bytes32 batchId;
         uint256 roomId;
@@ -79,6 +85,7 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         uint32 fillCount;
         bytes32 auditBundleHash;
         NetDelta[] deltas;
+        ConsumedQuoteRef[] consumedQuotes;
     }
 
     address public constant NATIVE_TOKEN = address(0);
@@ -100,8 +107,10 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     );
     bytes32 public constant NET_DELTA_TYPEHASH =
         keccak256("NetDelta(address token,address from,address to,uint256 amount)");
+    bytes32 public constant CONSUMED_QUOTE_REF_TYPEHASH =
+        keccak256("ConsumedQuoteRef(address maker,uint64 nonce,uint64 inventoryGroupId)");
     bytes32 public constant NETTED_BATCH_TYPEHASH = keccak256(
-        "NettedEpochBatch(bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,uint64 deadline,uint64 nonce,uint32 fillCount,bytes32 auditBundleHash,bytes32 deltasHash)"
+        "NettedEpochBatch(uint256 chainId,address desk,bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,bytes32 deltasHash,bytes32 consumedQuotesHash,uint32 fillCount,uint64 nonce,uint64 deadline,bytes32 auditBundleHash)"
     );
 
     address public immutable pqcVerifyAddr;
@@ -222,6 +231,8 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     error IntervalNotElapsed();
     error InvalidNettedBatch();
     error InvalidNettedDelta();
+    error InvalidConsumedQuotesCount();
+    error InvalidConsumedQuoteMaker();
     error BatchAlreadySettled();
     error DuplicateNettedToken();
     error UnauthorizedCaller();
@@ -519,6 +530,15 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
             deltaHashes[i] = keccak256(abi.encode(NET_DELTA_TYPEHASH, d.token, d.from, d.to, d.amount));
         }
         bytes32 deltasHash = keccak256(abi.encodePacked(deltaHashes));
+
+        uint256 refLen = batch.consumedQuotes.length;
+        bytes32[] memory refHashes = new bytes32[](refLen);
+        for (uint256 i = 0; i < refLen; ++i) {
+            ConsumedQuoteRef calldata r = batch.consumedQuotes[i];
+            refHashes[i] = keccak256(abi.encode(CONSUMED_QUOTE_REF_TYPEHASH, r.maker, r.nonce, r.inventoryGroupId));
+        }
+        bytes32 consumedQuotesHash = keccak256(abi.encodePacked(refHashes));
+
         return keccak256(
             abi.encode(
                 NETTED_BATCH_TYPEHASH,
@@ -529,11 +549,12 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
                 batch.roomEpoch,
                 batch.partyA,
                 batch.partyB,
-                batch.deadline,
-                batch.nonce,
+                deltasHash,
+                consumedQuotesHash,
                 batch.fillCount,
-                batch.auditBundleHash,
-                deltasHash
+                batch.nonce,
+                batch.deadline,
+                batch.auditBundleHash
             )
         );
     }
@@ -564,6 +585,15 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         usedNettedNonces[batch.partyA][batch.nonce] = true;
         usedNettedNonces[batch.partyB][batch.nonce] = true;
         anchoredAudits[batch.batchId] = batch.auditBundleHash;
+
+        uint256 refLen = batch.consumedQuotes.length;
+        for (uint256 i = 0; i < refLen; ++i) {
+            ConsumedQuoteRef calldata r = batch.consumedQuotes[i];
+            usedNonces[r.maker][r.nonce] = true;
+            if (r.inventoryGroupId != 0) {
+                groupConsumed[r.maker][r.inventoryGroupId] = true;
+            }
+        }
 
         uint256 partyAOutgoing = 0;
         for (uint256 i = 0; i < deltaLen; ++i) {
@@ -785,6 +815,7 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         ) {
             revert InvalidNettedBatch();
         }
+        if (batch.consumedQuotes.length != batch.fillCount) revert InvalidConsumedQuotesCount();
         if (batch.auditBundleHash == bytes32(0)) revert InvalidAuditHash();
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > batch.deadline) revert QuoteExpired();
@@ -806,6 +837,26 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
             }
             for (uint256 j = 0; j < i; ++j) {
                 if (batch.deltas[j].token == d.token) revert DuplicateNettedToken();
+            }
+        }
+
+        uint256 refLen = batch.consumedQuotes.length;
+        for (uint256 i = 0; i < refLen; ++i) {
+            ConsumedQuoteRef calldata r = batch.consumedQuotes[i];
+            if (r.maker != batch.partyA && r.maker != batch.partyB) revert InvalidConsumedQuoteMaker();
+            if (usedNonces[r.maker][r.nonce]) revert NonceAlreadyUsed();
+            if (r.inventoryGroupId != 0 && groupConsumed[r.maker][r.inventoryGroupId]) {
+                revert GroupAlreadyConsumed();
+            }
+            for (uint256 j = 0; j < i; ++j) {
+                ConsumedQuoteRef calldata prev = batch.consumedQuotes[j];
+                if (prev.maker == r.maker && prev.nonce == r.nonce) revert NonceAlreadyUsed();
+                if (
+                    r.inventoryGroupId != 0 && prev.maker == r.maker
+                        && prev.inventoryGroupId == r.inventoryGroupId
+                ) {
+                    revert GroupAlreadyConsumed();
+                }
             }
         }
     }

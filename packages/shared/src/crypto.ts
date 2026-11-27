@@ -28,6 +28,7 @@ import {
   StaleRoomEpochError,
   type AuditBundlePayload,
   type AuditQuoteRecord,
+  type ConsumedQuoteRef,
   type EnvelopeKind,
   type KemRecipient,
   type KemSecretKey,
@@ -42,6 +43,7 @@ import {
   type SealedQuoteEnvelope,
   type SerializedAuditBundlePayload,
   type SerializedAuditQuoteRecord,
+  type SerializedConsumedQuoteRef,
   type SerializedKemRecipient,
   type SerializedNetDelta,
   type SerializedNettedEpochBatch,
@@ -381,9 +383,40 @@ export function deserializeNetDelta(raw: SerializedNetDelta): NetDelta {
   };
 }
 
+export function serializeConsumedQuoteRef(ref: ConsumedQuoteRef): SerializedConsumedQuoteRef {
+  return {
+    maker: assertAddress(ref.maker, 'consumedQuoteRef.maker'),
+    nonce: assertUint64(ref.nonce, 'consumedQuoteRef.nonce').toString(),
+    inventoryGroupId: assertUint64(
+      ref.inventoryGroupId,
+      'consumedQuoteRef.inventoryGroupId',
+    ).toString(),
+  };
+}
+
+export function deserializeConsumedQuoteRef(raw: SerializedConsumedQuoteRef): ConsumedQuoteRef {
+  if (!raw || typeof raw !== 'object') {
+    throw new EnvelopeValidationError('SerializedConsumedQuoteRef must be an object');
+  }
+  return {
+    maker: assertAddress(raw.maker, 'consumedQuoteRef.maker'),
+    nonce: assertUint64(
+      parseBigIntDecimal(raw.nonce, 'consumedQuoteRef.nonce'),
+      'consumedQuoteRef.nonce',
+    ),
+    inventoryGroupId: assertUint64(
+      parseBigIntDecimal(raw.inventoryGroupId, 'consumedQuoteRef.inventoryGroupId'),
+      'consumedQuoteRef.inventoryGroupId',
+    ),
+  };
+}
+
 export function serializeNettedBatch(batch: NettedEpochBatch): SerializedNettedEpochBatch {
   if (!Array.isArray(batch.deltas)) {
     throw new EnvelopeValidationError('batch.deltas must be an array');
+  }
+  if (!Array.isArray(batch.consumedQuotes)) {
+    throw new EnvelopeValidationError('batch.consumedQuotes must be an array');
   }
   return {
     batchId: assertBytes32Hex(batch.batchId, 'batch.batchId'),
@@ -396,6 +429,7 @@ export function serializeNettedBatch(batch: NettedEpochBatch): SerializedNettedE
     fillCount: assertUint32(batch.fillCount, 'batch.fillCount'),
     auditBundleHash: assertBytes32Hex(batch.auditBundleHash, 'batch.auditBundleHash'),
     deltas: batch.deltas.map(serializeNetDelta),
+    consumedQuotes: batch.consumedQuotes.map(serializeConsumedQuoteRef),
   };
 }
 
@@ -405,6 +439,9 @@ export function deserializeNettedBatch(raw: SerializedNettedEpochBatch): NettedE
   }
   if (!Array.isArray(raw.deltas)) {
     throw new EnvelopeValidationError('batch.deltas must be an array');
+  }
+  if (!Array.isArray(raw.consumedQuotes)) {
+    throw new EnvelopeValidationError('batch.consumedQuotes must be an array');
   }
   return {
     batchId: assertBytes32Hex(raw.batchId, 'batch.batchId'),
@@ -420,6 +457,7 @@ export function deserializeNettedBatch(raw: SerializedNettedEpochBatch): NettedE
     fillCount: assertUint32(raw.fillCount, 'batch.fillCount'),
     auditBundleHash: assertBytes32Hex(raw.auditBundleHash, 'batch.auditBundleHash'),
     deltas: raw.deltas.map(deserializeNetDelta),
+    consumedQuotes: raw.consumedQuotes.map(deserializeConsumedQuoteRef),
   };
 }
 

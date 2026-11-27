@@ -559,6 +559,11 @@ contract QoreDarkDeskLayer2Test is Test {
         deltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 6 ether});
         deltas[1] = QoreDarkDesk.NetDelta({token: address(fUsd), from: maker, to: taker, amount: 19_400e6});
 
+        QoreDarkDesk.ConsumedQuoteRef[] memory consumedQuotes = new QoreDarkDesk.ConsumedQuoteRef[](3);
+        consumedQuotes[0] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 1, inventoryGroupId: 101});
+        consumedQuotes[1] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 2, inventoryGroupId: 102});
+        consumedQuotes[2] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 3, inventoryGroupId: 103});
+
         bytes32 batchId = keccak256("netted-epoch-batch-1");
         bytes32 auditHash = keccak256("netted-audit-bundle-v1");
         QoreDarkDesk.NettedEpochBatch memory batch = QoreDarkDesk.NettedEpochBatch({
@@ -571,7 +576,8 @@ contract QoreDarkDeskLayer2Test is Test {
             nonce: 101,
             fillCount: 3,
             auditBundleHash: auditHash,
-            deltas: deltas
+            deltas: deltas,
+            consumedQuotes: consumedQuotes
         });
 
         bytes32 bHash = desk.nettedBatchHash(batch);
@@ -615,6 +621,10 @@ contract QoreDarkDeskLayer2Test is Test {
         feeDeltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 4 ether});
         feeDeltas[1] = QoreDarkDesk.NetDelta({token: address(fUsd), from: maker, to: taker, amount: 10_000e6});
 
+        QoreDarkDesk.ConsumedQuoteRef[] memory feeRefs = new QoreDarkDesk.ConsumedQuoteRef[](2);
+        feeRefs[0] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 4, inventoryGroupId: 104});
+        feeRefs[1] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 5, inventoryGroupId: 105});
+
         QoreDarkDesk.NettedEpochBatch memory feeBatch = QoreDarkDesk.NettedEpochBatch({
             batchId: keccak256("netted-epoch-batch-fee"),
             roomId: 0,
@@ -625,7 +635,8 @@ contract QoreDarkDeskLayer2Test is Test {
             nonce: 102,
             fillCount: 2,
             auditBundleHash: keccak256("netted-audit-fee"),
-            deltas: feeDeltas
+            deltas: feeDeltas,
+            consumedQuotes: feeRefs
         });
         bytes32 feeHash = desk.nettedBatchHash(feeBatch);
         bytes memory feeSigA = mockVerify.signMock(takerPubKey, feeHash);
@@ -650,6 +661,11 @@ contract QoreDarkDeskLayer2Test is Test {
         deltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 6 ether});
         deltas[1] = QoreDarkDesk.NetDelta({token: address(fUsd), from: maker, to: taker, amount: 19_400e6});
 
+        QoreDarkDesk.ConsumedQuoteRef[] memory consumedQuotes = new QoreDarkDesk.ConsumedQuoteRef[](3);
+        consumedQuotes[0] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 1, inventoryGroupId: 201});
+        consumedQuotes[1] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 2, inventoryGroupId: 202});
+        consumedQuotes[2] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 3, inventoryGroupId: 203});
+
         bytes32 batchId = keccak256("netted-reverts-batch-1");
         bytes32 auditHash = keccak256("netted-reverts-audit");
         QoreDarkDesk.NettedEpochBatch memory batch = QoreDarkDesk.NettedEpochBatch({
@@ -662,7 +678,8 @@ contract QoreDarkDeskLayer2Test is Test {
             nonce: 201,
             fillCount: 3,
             auditBundleHash: auditHash,
-            deltas: deltas
+            deltas: deltas,
+            consumedQuotes: consumedQuotes
         });
 
         bytes32 bHash = desk.nettedBatchHash(batch);
@@ -860,6 +877,17 @@ contract QoreDarkDeskLayer2Test is Test {
             amount: 19_400_000_000
         });
 
+        QoreDarkDesk.ConsumedQuoteRef[] memory pinnedRefs = new QoreDarkDesk.ConsumedQuoteRef[](3);
+        pinnedRefs[0] = QoreDarkDesk.ConsumedQuoteRef({
+            maker: 0x1111111111111111111111111111111111111111, nonce: 1, inventoryGroupId: 1
+        });
+        pinnedRefs[1] = QoreDarkDesk.ConsumedQuoteRef({
+            maker: 0x1111111111111111111111111111111111111111, nonce: 2, inventoryGroupId: 2
+        });
+        pinnedRefs[2] = QoreDarkDesk.ConsumedQuoteRef({
+            maker: 0x1111111111111111111111111111111111111111, nonce: 3, inventoryGroupId: 3
+        });
+
         QoreDarkDesk.NettedEpochBatch memory batch = QoreDarkDesk.NettedEpochBatch({
             batchId: 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
             roomId: 1,
@@ -870,13 +898,297 @@ contract QoreDarkDeskLayer2Test is Test {
             nonce: 42,
             fillCount: 3,
             auditBundleHash: 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,
-            deltas: deltas
+            deltas: deltas,
+            consumedQuotes: pinnedRefs
         });
 
         bytes32 digest = fixedDesk.nettedBatchHash(batch);
-        bytes32 expectedPinned = 0x595e57675173e3ae29488d26298d6db35e70eea38fec0ed8790c6b53f382dcdf;
+        bytes32 expectedPinned = 0x389868b54e31a784aa0ede72896b0be8322bfe0d15c768b484c57ba3ba6370e7;
         assertEq(digest, expectedPinned);
         emit log_named_bytes32("PINNED_NETTED_BATCH_HASH", digest);
+    }
+
+    function test_SettleNettedEpochMarksNoncesAndGroupsToBlockPostNettingSlashAndReplay() public {
+        // Maker holds only 19,400 fUSD (< gross 32,000 fUSD) plus 100,000 fUSD bond.
+        // Taker holds 16 fETH (6 fETH for net delta + 10 fETH so Taker satisfies funded check in slashMakerDefault).
+        vm.startPrank(maker);
+        fUsd.approve(address(desk), 119_400e6);
+        desk.deposit(address(fUsd), 19_400e6);
+        desk.postMakerBond(address(fUsd), 100_000e6);
+        desk.registerDeskPqcKey(makerPubKey);
+        vm.stopPrank();
+
+        vm.startPrank(taker);
+        fEth.approve(address(desk), 16 ether);
+        desk.deposit(address(fEth), 16 ether);
+        desk.registerDeskPqcKey(takerPubKey);
+        vm.stopPrank();
+
+        QoreDarkDesk.Quote memory q1 = _quote(0, 0, taker, 32_000e6, 10 ether, 11, 501);
+        QoreDarkDesk.Quote memory q1Sibling = _quote(0, 0, taker, 31_000e6, 10 ether, 99, 501);
+        QoreDarkDesk.Quote memory q2 = QoreDarkDesk.Quote({
+            rfqId: keccak256("rfq-net-2"),
+            roomId: 0,
+            roomEpoch: 0,
+            maker: maker,
+            taker: taker,
+            makerToken: address(fEth),
+            makerAmount: 6 ether,
+            takerToken: address(fUsd),
+            takerAmount: 19_100e6,
+            deadline: uint64(block.timestamp + 120),
+            nonce: 12,
+            inventoryGroupId: 502
+        });
+        QoreDarkDesk.Quote memory q3 = _quote(0, 0, taker, 6_500e6, 2 ether, 13, 503);
+
+        bytes memory q1Sig = mockVerify.signMock(makerPubKey, desk.quoteHash(q1));
+        bytes memory q1SiblingSig = mockVerify.signMock(makerPubKey, desk.quoteHash(q1Sibling));
+        bytes memory q2Sig = mockVerify.signMock(makerPubKey, desk.quoteHash(q2));
+        bytes memory q3Sig = mockVerify.signMock(makerPubKey, desk.quoteHash(q3));
+
+        QoreDarkDesk.NetDelta[] memory deltas = new QoreDarkDesk.NetDelta[](2);
+        deltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 6 ether});
+        deltas[1] = QoreDarkDesk.NetDelta({token: address(fUsd), from: maker, to: taker, amount: 19_400e6});
+
+        QoreDarkDesk.ConsumedQuoteRef[] memory refs = new QoreDarkDesk.ConsumedQuoteRef[](3);
+        refs[0] = QoreDarkDesk.ConsumedQuoteRef({maker: q1.maker, nonce: q1.nonce, inventoryGroupId: q1.inventoryGroupId});
+        refs[1] = QoreDarkDesk.ConsumedQuoteRef({maker: q2.maker, nonce: q2.nonce, inventoryGroupId: q2.inventoryGroupId});
+        refs[2] = QoreDarkDesk.ConsumedQuoteRef({maker: q3.maker, nonce: q3.nonce, inventoryGroupId: q3.inventoryGroupId});
+
+        QoreDarkDesk.NettedEpochBatch memory batch = QoreDarkDesk.NettedEpochBatch({
+            batchId: keccak256("netted-slash-guard-batch"),
+            roomId: 0,
+            roomEpoch: 0,
+            partyA: taker,
+            partyB: maker,
+            deadline: uint64(block.timestamp + 120),
+            nonce: 901,
+            fillCount: 3,
+            auditBundleHash: keccak256("netted-slash-guard-audit"),
+            deltas: deltas,
+            consumedQuotes: refs
+        });
+
+        bytes32 bHash = desk.nettedBatchHash(batch);
+        bytes memory sigA = mockVerify.signMock(takerPubKey, bHash);
+        bytes memory sigB = mockVerify.signMock(makerPubKey, bHash);
+
+        vm.prank(taker);
+        desk.settleNettedEpoch(batch, sigA, takerPubKey, sigB, makerPubKey);
+
+        assertTrue(desk.usedNonces(maker, 11));
+        assertTrue(desk.usedNonces(maker, 12));
+        assertTrue(desk.usedNonces(maker, 13));
+        assertTrue(desk.groupConsumed(maker, 501));
+        assertTrue(desk.groupConsumed(maker, 502));
+        assertTrue(desk.groupConsumed(maker, 503));
+        assertEq(desk.balances(maker, address(fUsd)), 0);
+
+        // 1. Malicious Taker tries to slash Maker using q1 or q3 (even though Maker fUSD balance is 0 < gross) -> REVERTS
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.slashMakerDefault(q1, q1Sig, makerPubKey);
+
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.slashMakerDefault(q3, q3Sig, makerPubKey);
+
+        // 2. Malicious Taker tries to slash sibling quote sharing inventoryGroupId 501 -> REVERTS
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.GroupAlreadyConsumed.selector);
+        desk.slashMakerDefault(q1Sibling, q1SiblingSig, makerPubKey);
+
+        // 3. Replaying q1, q2, or q1Sibling in fillQuote or openTrancheEscrow -> REVERTS
+        vm.startPrank(maker);
+        fUsd.mint(maker, 50_000e6);
+        fUsd.approve(address(desk), 50_000e6);
+        desk.deposit(address(fUsd), 50_000e6);
+        vm.stopPrank();
+
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.fillQuote(q1, q1Sig, makerPubKey, keccak256("replay-fill"));
+
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.fillQuote(q2, q2Sig, makerPubKey, keccak256("replay-fill-q2"));
+
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.GroupAlreadyConsumed.selector);
+        desk.fillQuote(q1Sibling, q1SiblingSig, makerPubKey, keccak256("replay-sibling"));
+
+        uint16[] memory chunkBps = new uint16[](2);
+        chunkBps[0] = 5000;
+        chunkBps[1] = 5000;
+
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.openTrancheEscrow(
+            q1, q1Sig, makerPubKey, keccak256("replay-tranche"), takerStealth, maker, chunkBps, 2
+        );
+
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.GroupAlreadyConsumed.selector);
+        desk.openTrancheEscrow(
+            q1Sibling, q1SiblingSig, makerPubKey, keccak256("replay-tranche-sib"), takerStealth, maker, chunkBps, 2
+        );
+    }
+
+    function test_FillQuoteAndTrancheEscrowBlockSubsequentSettleNettedEpochUsingSameQuote() public {
+        _fundAndBindStandard(200_000e6, 50 ether);
+        vm.prank(taker);
+        desk.registerDeskPqcKey(takerPubKey);
+
+        // Part A: fillQuote first -> settleNettedEpoch referencing same nonce or groupId MUST revert
+        QoreDarkDesk.Quote memory qFill = _quote(0, 0, taker, 32_000e6, 10 ether, 41, 601);
+        bytes memory sigFill = mockVerify.signMock(makerPubKey, desk.quoteHash(qFill));
+        vm.prank(taker);
+        desk.fillQuote(qFill, sigFill, makerPubKey, keccak256("audit-first-fill"));
+
+        // Part B: openTrancheEscrow first -> settleNettedEpoch referencing same nonce or groupId MUST revert
+        QoreDarkDesk.Quote memory qTranche = _quote(0, 0, taker, 16_000e6, 5 ether, 42, 602);
+        bytes memory sigTranche = mockVerify.signMock(makerPubKey, desk.quoteHash(qTranche));
+        uint16[] memory chunkBps = new uint16[](2);
+        chunkBps[0] = 6000;
+        chunkBps[1] = 4000;
+        vm.prank(taker);
+        desk.openTrancheEscrow(
+            qTranche, sigTranche, makerPubKey, keccak256("audit-first-tranche"), takerStealth, maker, chunkBps, 2
+        );
+
+        QoreDarkDesk.NetDelta[] memory deltas = new QoreDarkDesk.NetDelta[](1);
+        deltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 1 ether});
+
+        QoreDarkDesk.ConsumedQuoteRef[] memory replayFillNonceRefs = new QoreDarkDesk.ConsumedQuoteRef[](2);
+        replayFillNonceRefs[0] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 41, inventoryGroupId: 699});
+        replayFillNonceRefs[1] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 43, inventoryGroupId: 603});
+
+        QoreDarkDesk.NettedEpochBatch memory batchReplayFillNonce = QoreDarkDesk.NettedEpochBatch({
+            batchId: keccak256("batch-replay-fill-nonce"),
+            roomId: 0,
+            roomEpoch: 0,
+            partyA: taker,
+            partyB: maker,
+            deadline: uint64(block.timestamp + 120),
+            nonce: 910,
+            fillCount: 2,
+            auditBundleHash: keccak256("audit-replay-1"),
+            deltas: deltas,
+            consumedQuotes: replayFillNonceRefs
+        });
+        (bytes memory s1A, bytes memory s1B) = _signBatch(batchReplayFillNonce);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.settleNettedEpoch(batchReplayFillNonce, s1A, takerPubKey, s1B, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory batchReplayFillGroup = _copyBatch(batchReplayFillNonce);
+        batchReplayFillGroup.batchId = keccak256("batch-replay-fill-group");
+        batchReplayFillGroup.consumedQuotes[0] =
+            QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 44, inventoryGroupId: 601});
+        (bytes memory s2A, bytes memory s2B) = _signBatch(batchReplayFillGroup);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.GroupAlreadyConsumed.selector);
+        desk.settleNettedEpoch(batchReplayFillGroup, s2A, takerPubKey, s2B, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory batchReplayTrancheNonce = _copyBatch(batchReplayFillNonce);
+        batchReplayTrancheNonce.batchId = keccak256("batch-replay-tranche-nonce");
+        batchReplayTrancheNonce.consumedQuotes[0] =
+            QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 42, inventoryGroupId: 698});
+        (bytes memory s3A, bytes memory s3B) = _signBatch(batchReplayTrancheNonce);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.settleNettedEpoch(batchReplayTrancheNonce, s3A, takerPubKey, s3B, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory batchReplayTrancheGroup = _copyBatch(batchReplayFillNonce);
+        batchReplayTrancheGroup.batchId = keccak256("batch-replay-tranche-group");
+        batchReplayTrancheGroup.consumedQuotes[0] =
+            QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 45, inventoryGroupId: 602});
+        (bytes memory s4A, bytes memory s4B) = _signBatch(batchReplayTrancheGroup);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.GroupAlreadyConsumed.selector);
+        desk.settleNettedEpoch(batchReplayTrancheGroup, s4A, takerPubKey, s4B, makerPubKey);
+    }
+
+    function test_SettleNettedEpochRejectsMalformedConsumedQuotesAndSupportsZeroGroup() public {
+        _fundAndBindStandard(200_000e6, 50 ether);
+        vm.prank(taker);
+        desk.registerDeskPqcKey(takerPubKey);
+
+        QoreDarkDesk.NetDelta[] memory deltas = new QoreDarkDesk.NetDelta[](1);
+        deltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 2 ether});
+
+        QoreDarkDesk.ConsumedQuoteRef[] memory refs = new QoreDarkDesk.ConsumedQuoteRef[](2);
+        refs[0] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 51, inventoryGroupId: 701});
+        refs[1] = QoreDarkDesk.ConsumedQuoteRef({maker: maker, nonce: 52, inventoryGroupId: 702});
+
+        QoreDarkDesk.NettedEpochBatch memory baseBatch = QoreDarkDesk.NettedEpochBatch({
+            batchId: keccak256("batch-malformed-refs"),
+            roomId: 0,
+            roomEpoch: 0,
+            partyA: taker,
+            partyB: maker,
+            deadline: uint64(block.timestamp + 120),
+            nonce: 920,
+            fillCount: 2,
+            auditBundleHash: keccak256("audit-malformed-refs"),
+            deltas: deltas,
+            consumedQuotes: refs
+        });
+
+        // 1. Mismatched consumedQuotes.length != fillCount -> InvalidConsumedQuotesCount
+        QoreDarkDesk.NettedEpochBatch memory badCount = _copyBatch(baseBatch);
+        badCount.fillCount = 3;
+        (bytes memory sigBadCountA, bytes memory sigBadCountB) = _signBatch(badCount);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidConsumedQuotesCount.selector);
+        desk.settleNettedEpoch(badCount, sigBadCountA, takerPubKey, sigBadCountB, makerPubKey);
+
+        // 2. consumedQuotes[i].maker neither partyA nor partyB -> InvalidConsumedQuoteMaker
+        QoreDarkDesk.NettedEpochBatch memory badMaker = _copyBatch(baseBatch);
+        badMaker.consumedQuotes[1].maker = charlie;
+        (bytes memory sigBadMakerA, bytes memory sigBadMakerB) = _signBatch(badMaker);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidConsumedQuoteMaker.selector);
+        desk.settleNettedEpoch(badMaker, sigBadMakerA, takerPubKey, sigBadMakerB, makerPubKey);
+
+        // 3. Duplicate (maker, nonce) inside consumedQuotes -> NonceAlreadyUsed
+        QoreDarkDesk.NettedEpochBatch memory dupNonce = _copyBatch(baseBatch);
+        dupNonce.consumedQuotes[1].nonce = 51;
+        (bytes memory sigDupNonceA, bytes memory sigDupNonceB) = _signBatch(dupNonce);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.settleNettedEpoch(dupNonce, sigDupNonceA, takerPubKey, sigDupNonceB, makerPubKey);
+
+        // 4. Duplicate non-zero (maker, inventoryGroupId) inside consumedQuotes -> GroupAlreadyConsumed
+        QoreDarkDesk.NettedEpochBatch memory dupGroup = _copyBatch(baseBatch);
+        dupGroup.consumedQuotes[1].inventoryGroupId = 701;
+        (bytes memory sigDupGroupA, bytes memory sigDupGroupB) = _signBatch(dupGroup);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.GroupAlreadyConsumed.selector);
+        desk.settleNettedEpoch(dupGroup, sigDupGroupA, takerPubKey, sigDupGroupB, makerPubKey);
+
+        // 5. Multiple quotes with inventoryGroupId == 0 succeed while usedNonces still prevents replay
+        QoreDarkDesk.NettedEpochBatch memory zeroGroupBatch = _copyBatch(baseBatch);
+        zeroGroupBatch.batchId = keccak256("batch-zero-group-ok");
+        zeroGroupBatch.consumedQuotes[0].inventoryGroupId = 0;
+        zeroGroupBatch.consumedQuotes[1].inventoryGroupId = 0;
+        (bytes memory sigZeroA, bytes memory sigZeroB) = _signBatch(zeroGroupBatch);
+        vm.prank(taker);
+        desk.settleNettedEpoch(zeroGroupBatch, sigZeroA, takerPubKey, sigZeroB, makerPubKey);
+        assertTrue(desk.usedNonces(maker, 51));
+        assertTrue(desk.usedNonces(maker, 52));
+        assertFalse(desk.groupConsumed(maker, 0));
+    }
+
+    function _signBatch(QoreDarkDesk.NettedEpochBatch memory batch)
+        internal
+        view
+        returns (bytes memory sigA, bytes memory sigB)
+    {
+        bytes32 bHash = desk.nettedBatchHash(batch);
+        sigA = mockVerify.signMock(takerPubKey, bHash);
+        sigB = mockVerify.signMock(makerPubKey, bHash);
     }
 
     function _copyBatch(QoreDarkDesk.NettedEpochBatch memory src)
@@ -897,6 +1209,14 @@ contract QoreDarkDeskLayer2Test is Test {
         for (uint256 i = 0; i < src.deltas.length; ++i) {
             dst.deltas[i] = QoreDarkDesk.NetDelta({
                 token: src.deltas[i].token, from: src.deltas[i].from, to: src.deltas[i].to, amount: src.deltas[i].amount
+            });
+        }
+        dst.consumedQuotes = new QoreDarkDesk.ConsumedQuoteRef[](src.consumedQuotes.length);
+        for (uint256 i = 0; i < src.consumedQuotes.length; ++i) {
+            dst.consumedQuotes[i] = QoreDarkDesk.ConsumedQuoteRef({
+                maker: src.consumedQuotes[i].maker,
+                nonce: src.consumedQuotes[i].nonce,
+                inventoryGroupId: src.consumedQuotes[i].inventoryGroupId
             });
         }
     }

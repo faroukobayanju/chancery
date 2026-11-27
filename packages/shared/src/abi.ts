@@ -43,6 +43,19 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "CONSUMED_QUOTE_REF_TYPEHASH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_FEE_BPS",
     "inputs": [],
     "outputs": [
@@ -718,6 +731,28 @@ export const QORE_DARK_DESK_ABI = [
                 "internalType": "uint256"
               }
             ]
+          },
+          {
+            "name": "consumedQuotes",
+            "type": "tuple[]",
+            "internalType": "struct QoreDarkDesk.ConsumedQuoteRef[]",
+            "components": [
+              {
+                "name": "maker",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "nonce",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "inventoryGroupId",
+                "type": "uint64",
+                "internalType": "uint64"
+              }
+            ]
           }
         ]
       }
@@ -1307,6 +1342,28 @@ export const QORE_DARK_DESK_ABI = [
                 "name": "amount",
                 "type": "uint256",
                 "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "consumedQuotes",
+            "type": "tuple[]",
+            "internalType": "struct QoreDarkDesk.ConsumedQuoteRef[]",
+            "components": [
+              {
+                "name": "maker",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "nonce",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "inventoryGroupId",
+                "type": "uint64",
+                "internalType": "uint64"
               }
             ]
           }
@@ -2243,6 +2300,16 @@ export const QORE_DARK_DESK_ABI = [
   {
     "type": "error",
     "name": "InvalidAuditHash",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidConsumedQuoteMaker",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidConsumedQuotesCount",
     "inputs": []
   },
   {

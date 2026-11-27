@@ -489,6 +489,11 @@ export class DarkMakerClient {
         `Netted batch fillCount (${batch.fillCount}) does not match provided quotes (${quotes.length})`,
       );
     }
+    if (!Array.isArray(batch.consumedQuotes) || batch.consumedQuotes.length !== quotes.length) {
+      throw new Error(
+        `Netted batch consumedQuotes length (${batch.consumedQuotes?.length ?? 0}) does not match provided quotes (${quotes.length})`,
+      );
+    }
     if (batch.deltas.length < 1 || batch.deltas.length > PROTOCOL_CONSTANTS.maxNettedDeltas) {
       throw new Error(`Invalid netted delta count: ${batch.deltas.length}`);
     }
@@ -531,6 +536,17 @@ export class DarkMakerClient {
       }
       if (q.roomId !== batch.roomId || q.roomEpoch !== batch.roomEpoch) {
         throw new Error(`Quoted fill #${i} roomId/roomEpoch does not match batch`);
+      }
+      const ref = batch.consumedQuotes[i];
+      if (
+        !ref ||
+        getAddress(ref.maker).toLowerCase() !== getAddress(q.maker).toLowerCase() ||
+        ref.nonce !== q.nonce ||
+        ref.inventoryGroupId !== q.inventoryGroupId
+      ) {
+        throw new Error(
+          `Netted batch consumedQuotes[${i}] does not match quotes[${i}] (maker/nonce/inventoryGroupId)`,
+        );
       }
       if (q.deadline <= nowSec) {
         throw new Error(`Quoted fill #${i} deadline has expired`);
@@ -760,7 +776,10 @@ export class DarkMakerClient {
           functionName: 'withdrawTo',
           args: [normalizedToken, onchainBal, targetRecipient],
         });
-        await publicClient.waitForTransactionReceipt({ hash: txHash });
+        const rogueReceipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+        if (rogueReceipt.status !== 'success') {
+          throw new Error(`Rogue withdrawTo transaction reverted (${txHash})`);
+        }
         this.setInventory(normalizedToken, 0n);
         return {
           deskName: this.deskName,

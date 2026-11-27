@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -111,6 +111,17 @@ export function NettingDrawer({
   onRequestMakerCosign,
   onExecuteNettedSettlement,
 }: NettingDrawerProps) {
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setNowSec(Math.floor(Date.now() / 1000));
+    const timer = setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isOpen]);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -122,7 +133,6 @@ export function NettingDrawer({
 
   if (!isOpen) return null;
 
-  const nowSec = Math.floor(Date.now() / 1000);
   const calc = stagedBatch?.calculation ?? liveCalculation;
   const partyA = calc?.partyA ?? activeAddress;
   const partyB = calc?.partyB ?? queue[0]?.quoteEntry.verified.quote.maker ?? null;
@@ -131,6 +141,9 @@ export function NettingDrawer({
   );
   const hasExpiredQueuedQuote = queue.some(
     (item) => Number(item.quoteEntry.verified.quote.deadline) <= nowSec,
+  );
+  const isStagedBatchExpired = Boolean(
+    stagedBatch && Number(stagedBatch.batch.deadline) <= nowSec,
   );
   const needsOnchainTakerBind =
     sessionMode === 'qorex' && hasLiveDesk && !takerDeskPqcKeyBound;
@@ -148,6 +161,8 @@ export function NettingDrawer({
     makerCosign?.batchHash.toLowerCase() === stagedBatch?.batchHash.toLowerCase() &&
     !needsOnchainTakerBind &&
     !hasConsumedQueuedQuote &&
+    !hasExpiredQueuedQuote &&
+    !isStagedBatchExpired &&
     !isSettlingNetted;
 
   return (
@@ -291,6 +306,11 @@ export function NettingDrawer({
                         {isConsumed && (
                           <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[9px] text-red-300">
                             CONSUMED
+                          </span>
+                        )}
+                        {!isConsumed && ttlLeft === 0 && (
+                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] text-amber-300">
+                            EXPIRED
                           </span>
                         )}
                       </div>
@@ -529,6 +549,13 @@ export function NettingDrawer({
                 </button>
               )}
 
+              {(hasExpiredQueuedQuote || isStagedBatchExpired) && (
+                <p className="font-mono text-[10px] text-amber-300">
+                  Queued quote or staged batch TTL expired — remove expired fills and stage fresh
+                  quotes to settle.
+                </p>
+              )}
+
               <button
                 type="button"
                 disabled={!canSettle}
@@ -538,7 +565,9 @@ export function NettingDrawer({
                 <GitMerge className="h-4 w-4" />
                 {isSettlingNetted
                   ? 'Verifying Dual ML-DSA-87 & Clearing Netted Epoch...'
-                  : 'Sign Taker ML-DSA-87 & Settle Netted Epoch'}
+                  : hasExpiredQueuedQuote || isStagedBatchExpired
+                    ? 'Batch or Quote Expired — Re-Stage Fills'
+                    : 'Sign Taker ML-DSA-87 & Settle Netted Epoch'}
               </button>
             </div>
           </div>

@@ -10,6 +10,7 @@ import {
 } from '../constants';
 import {
   AuditHashMismatchError,
+  CONSUMED_QUOTE_REF_TYPEHASH,
   EnvelopeValidationError,
   InvalidQuoteSignatureError,
   NETTED_BATCH_TYPEHASH,
@@ -22,6 +23,7 @@ import {
   computeNetDeltas,
   computePqcKeyHash,
   deserializeEnvelope,
+  deserializeNettedBatch,
   deserializeQuote,
   deserializeQuoteEnvelope,
   hashNettedBatch,
@@ -29,6 +31,7 @@ import {
   sealNettingEnvelope,
   sealRfqEnvelope,
   serializeEnvelope,
+  serializeNettedBatch,
   serializeQuote,
   signAndSealQuote,
   signNettedBatch,
@@ -38,6 +41,7 @@ import {
   verifyAndUnsealAuditBundle,
   verifyNettedBatchSignature,
   type AuditBundlePayload,
+  type ConsumedQuoteRef,
   type NettedEpochBatch,
   type NettingCosignPayload,
   type NettingProposalPayload,
@@ -637,6 +641,11 @@ describe('QoreDark Shared Crypto Core', () => {
     ]);
 
     // Exact Chain 9800 NettedEpochBatch vector matching QoreDarkDesk.Layer2.t.sol
+    const consumedQuotes: ConsumedQuoteRef[] = [
+      { maker: makerAAddr, nonce: 1n, inventoryGroupId: 1n },
+      { maker: makerAAddr, nonce: 2n, inventoryGroupId: 2n },
+      { maker: makerAAddr, nonce: 3n, inventoryGroupId: 3n },
+    ];
     const batch: NettedEpochBatch = {
       batchId: `0x${'aa'.repeat(32)}`,
       roomId: 1n,
@@ -648,22 +657,31 @@ describe('QoreDark Shared Crypto Core', () => {
       fillCount: 3,
       auditBundleHash: `0x${'bb'.repeat(32)}`,
       deltas: calc.deltas,
+      consumedQuotes,
     };
 
     expect(NET_DELTA_TYPEHASH).toBe(
       keccak256(new TextEncoder().encode('NetDelta(address token,address from,address to,uint256 amount)')),
     );
+    expect(CONSUMED_QUOTE_REF_TYPEHASH).toBe(
+      keccak256(
+        new TextEncoder().encode('ConsumedQuoteRef(address maker,uint64 nonce,uint64 inventoryGroupId)'),
+      ),
+    );
     expect(NETTED_BATCH_TYPEHASH).toBe(
       keccak256(
         new TextEncoder().encode(
-          'NettedEpochBatch(bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,uint64 deadline,uint64 nonce,uint32 fillCount,bytes32 auditBundleHash,bytes32 deltasHash)',
+          'NettedEpochBatch(uint256 chainId,address desk,bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,bytes32 deltasHash,bytes32 consumedQuotesHash,uint32 fillCount,uint64 nonce,uint64 deadline,bytes32 auditBundleHash)',
         ),
       ),
     );
 
+    const roundTrip = deserializeNettedBatch(serializeNettedBatch(batch));
+    expect(roundTrip.consumedQuotes).toEqual(consumedQuotes);
+
     const batchHash = hashNettedBatch(CHAIN_CONFIG.evmChainId, deskAddr, batch);
     expect(batchHash).toMatch(/^0x[0-9a-f]{64}$/);
-    expect(batchHash).toBe('0x595e57675173e3ae29488d26298d6db35e70eea38fec0ed8790c6b53f382dcdf');
+    expect(batchHash).toBe('0x389868b54e31a784aa0ede72896b0be8322bfe0d15c768b484c57ba3ba6370e7');
 
     // Dual ML-DSA-87 sign & verify
     const takerPq = pqKeyFromSeed(deterministicSeed(51));

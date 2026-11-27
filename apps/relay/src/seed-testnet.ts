@@ -46,6 +46,17 @@ function parseHexKey(value: string | undefined): Hex | undefined {
   return value as Hex;
 }
 
+async function waitForSuccessfulReceipt(
+  publicClient: ReturnType<typeof createPublicClient>,
+  hash: Hex,
+  label: string,
+): Promise<void> {
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== 'success') {
+    throw new Error(`${label} transaction reverted (${hash})`);
+  }
+}
+
 async function seedDeskOnChain(
   deskAddress: Address,
   rpcUrl: string,
@@ -81,7 +92,7 @@ async function seedDeskOnChain(
       functionName: 'registerDeskPqcKey',
       args: [toHex(derived.pqcKeys.publicKey)],
     });
-    await publicClient.waitForTransactionReceipt({ hash });
+    await waitForSuccessfulReceipt(publicClient, hash, `${desk.label} registerDeskPqcKey`);
     txHashes.push(hash);
   }
 
@@ -98,7 +109,7 @@ async function seedDeskOnChain(
       functionName: 'depositNative',
       value: depositAmount,
     });
-    await publicClient.waitForTransactionReceipt({ hash: depHash });
+    await waitForSuccessfulReceipt(publicClient, depHash, `${desk.label} depositNative`);
     txHashes.push(depHash);
 
     const bondHash = await walletClient.writeContract({
@@ -107,7 +118,7 @@ async function seedDeskOnChain(
       functionName: 'postMakerBondNative',
       value: bondAmount,
     });
-    await publicClient.waitForTransactionReceipt({ hash: bondHash });
+    await waitForSuccessfulReceipt(publicClient, bondHash, `${desk.label} postMakerBondNative`);
     txHashes.push(bondHash);
   }
 
@@ -130,7 +141,7 @@ async function seedDeskOnChain(
         functionName: 'approve',
         args: [deskAddress, tokenBalance],
       });
-      await publicClient.waitForTransactionReceipt({ hash: approveHash });
+      await waitForSuccessfulReceipt(publicClient, approveHash, `${desk.label} ${token.symbol} approve`);
       txHashes.push(approveHash);
 
       if (depositShare > 0n) {
@@ -140,7 +151,7 @@ async function seedDeskOnChain(
           functionName: 'deposit',
           args: [token.address, depositShare],
         });
-        await publicClient.waitForTransactionReceipt({ hash: depHash });
+        await waitForSuccessfulReceipt(publicClient, depHash, `${desk.label} ${token.symbol} deposit`);
         txHashes.push(depHash);
       }
 
@@ -151,7 +162,7 @@ async function seedDeskOnChain(
           functionName: 'postMakerBond',
           args: [token.address, bondShare],
         });
-        await publicClient.waitForTransactionReceipt({ hash: bondHash });
+        await waitForSuccessfulReceipt(publicClient, bondHash, `${desk.label} ${token.symbol} postMakerBond`);
         txHashes.push(bondHash);
       }
     }
@@ -254,7 +265,7 @@ async function main(): Promise<void> {
           functionName: 'setRoomMember',
           args: [1n, member, true],
         });
-        await publicClient.waitForTransactionReceipt({ hash });
+        await waitForSuccessfulReceipt(publicClient, hash, `setRoomMember(${member})`);
         roomTxHashes.push(hash);
       }
     }

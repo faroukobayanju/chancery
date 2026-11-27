@@ -2,6 +2,8 @@ export * from './constants.js';
 export { QORE_DARK_DESK_ABI } from './abi.js';
 export * from './types.js';
 export {
+  CONSUMED_QUOTE_REF_TYPEHASH,
+  CONSUMED_QUOTE_REF_TYPEHASH_SIGNATURE,
   NETTED_BATCH_TYPEHASH,
   NETTED_BATCH_TYPEHASH_SIGNATURE,
   NET_DELTA_TYPEHASH,
@@ -18,6 +20,7 @@ export {
 export {
   buildAndSealAuditBundle,
   deserializeAuditBundle,
+  deserializeConsumedQuoteRef,
   deserializeEnvelope,
   deserializeKemRecipient,
   deserializeNetDelta,
@@ -28,6 +31,7 @@ export {
   sealNettingEnvelope,
   sealRfqEnvelope,
   serializeAuditBundle,
+  serializeConsumedQuoteRef,
   serializeEnvelope,
   serializeKemRecipient,
   serializeNetDelta,

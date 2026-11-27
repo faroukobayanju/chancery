@@ -30,8 +30,15 @@ export const NET_DELTA_TYPEHASH_SIGNATURE =
 
 export const NET_DELTA_TYPEHASH: Hex = keccak256(toBytes(NET_DELTA_TYPEHASH_SIGNATURE));
 
+export const CONSUMED_QUOTE_REF_TYPEHASH_SIGNATURE =
+  'ConsumedQuoteRef(address maker,uint64 nonce,uint64 inventoryGroupId)';
+
+export const CONSUMED_QUOTE_REF_TYPEHASH: Hex = keccak256(
+  toBytes(CONSUMED_QUOTE_REF_TYPEHASH_SIGNATURE),
+);
+
 export const NETTED_BATCH_TYPEHASH_SIGNATURE =
-  'NettedEpochBatch(bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,uint64 deadline,uint64 nonce,uint32 fillCount,bytes32 auditBundleHash,bytes32 deltasHash)';
+  'NettedEpochBatch(uint256 chainId,address desk,bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,bytes32 deltasHash,bytes32 consumedQuotesHash,uint32 fillCount,uint64 nonce,uint64 deadline,bytes32 auditBundleHash)';
 
 export const NETTED_BATCH_TYPEHASH: Hex = keccak256(toBytes(NETTED_BATCH_TYPEHASH_SIGNATURE));
 
@@ -309,6 +316,9 @@ export function hashNettedBatch(
   if (!Array.isArray(batch.deltas)) {
     throw new EnvelopeValidationError('batch.deltas must be an array');
   }
+  if (!Array.isArray(batch.consumedQuotes)) {
+    throw new EnvelopeValidationError('batch.consumedQuotes must be an array');
+  }
 
   const deltaHashes = batch.deltas.map((d, i) => {
     const token = assertAddress(d.token, `batch.deltas[${i}].token`);
@@ -330,6 +340,27 @@ export function hashNettedBatch(
 
   const deltasHash = keccak256(concatBytes(deltaHashes));
 
+  const refHashes = batch.consumedQuotes.map((r, i) => {
+    const maker = assertAddress(r.maker, `batch.consumedQuotes[${i}].maker`);
+    const nonceVal = assertUint64(r.nonce, `batch.consumedQuotes[${i}].nonce`);
+    const inventoryGroupId = assertUint64(
+      r.inventoryGroupId,
+      `batch.consumedQuotes[${i}].inventoryGroupId`,
+    );
+    const encodedRef = encodeAbiParameters(
+      [
+        { type: 'bytes32' },
+        { type: 'address' },
+        { type: 'uint64' },
+        { type: 'uint64' },
+      ],
+      [CONSUMED_QUOTE_REF_TYPEHASH, maker, nonceVal, inventoryGroupId],
+    );
+    return hexToBytes(keccak256(encodedRef));
+  });
+
+  const consumedQuotesHash = keccak256(concatBytes(refHashes));
+
   const encodedBatch = encodeAbiParameters(
     [
       { type: 'bytes32' },
@@ -340,10 +371,11 @@ export function hashNettedBatch(
       { type: 'uint64' },
       { type: 'address' },
       { type: 'address' },
-      { type: 'uint64' },
-      { type: 'uint64' },
-      { type: 'uint32' },
       { type: 'bytes32' },
+      { type: 'bytes32' },
+      { type: 'uint32' },
+      { type: 'uint64' },
+      { type: 'uint64' },
       { type: 'bytes32' },
     ],
     [
@@ -355,11 +387,12 @@ export function hashNettedBatch(
       roomEpoch,
       partyA,
       partyB,
-      deadline,
-      nonce,
-      fillCount,
-      auditBundleHash,
       deltasHash,
+      consumedQuotesHash,
+      fillCount,
+      nonce,
+      deadline,
+      auditBundleHash,
     ],
   );
 

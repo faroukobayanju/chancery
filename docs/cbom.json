@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:680193cc-20cb-53b2-8b9c-ca7b5ad6534a",
+  "serialNumber": "urn:uuid:2dab14ea-00f5-58c4-87e1-0506a0476d2a",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-27T20:32:28Z",
+    "timestamp": "2026-11-27T21:16:29Z",
     "tools": {
       "components": [
         {
@@ -184,7 +184,7 @@
       },
       {
         "name": "qorescan:chain:protocol-features",
-        "value": "353 enabled at height 10869384 (33 PQC-related listed)"
+        "value": "353 enabled at height 10871235 (33 PQC-related listed)"
       },
       {
         "name": "qorescan:chain:pqc:hybrid-signature-mode",
@@ -552,7 +552,7 @@
           {
             "location": "https://api-testnet.qore.host/cosmos/base/tendermint/v1beta1/validatorsets/latest?pagination.limit=1000",
             "symbol": "validators[].pub_key",
-            "additionalContext": "4 active validators with /cosmos.crypto.ed25519.PubKey consensus keys at height 10869385"
+            "additionalContext": "4 active validators with /cosmos.crypto.ed25519.PubKey consensus keys at height 10871238"
           }
         ]
       },
@@ -647,61 +647,79 @@
         "occurrences": [
           {
             "location": "QoreDarkDesk.sol",
-            "line": 98,
+            "line": 105,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 102,
+            "line": 109,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 103,
+            "line": 111,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 304,
+            "line": 112,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 393,
+            "line": 315,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 519,
+            "line": 404,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 521,
+            "line": 530,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 522,
+            "line": 532,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 759,
+            "line": 538,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
           {
             "location": "QoreDarkDesk.sol",
-            "line": 866,
+            "line": 540,
+            "symbol": "keccak256",
+            "additionalContext": "Keccak-256 hash"
+          },
+          {
+            "location": "QoreDarkDesk.sol",
+            "line": 542,
+            "symbol": "keccak256",
+            "additionalContext": "Keccak-256 hash"
+          },
+          {
+            "location": "QoreDarkDesk.sol",
+            "line": 789,
+            "symbol": "keccak256",
+            "additionalContext": "Keccak-256 hash"
+          },
+          {
+            "location": "QoreDarkDesk.sol",
+            "line": 917,
             "symbol": "keccak256",
             "additionalContext": "Keccak-256 hash"
           },
@@ -1205,7 +1223,7 @@
           {
             "location": "https://api-testnet.qore.host/cosmos/base/tendermint/v1beta1/validatorsets/latest?pagination.limit=1000",
             "symbol": "validators[].pub_key",
-            "additionalContext": "4 active validators with /cosmos.crypto.ed25519.PubKey consensus keys at height 10869385"
+            "additionalContext": "4 active validators with /cosmos.crypto.ed25519.PubKey consensus keys at height 10871238"
           }
         ]
       },

@@ -401,8 +401,12 @@ export function validateDemoSettlement(
   quoteHash: Hex,
   balances: readonly VaultTokenBalances[],
   consumedQuoteHashes: ReadonlySet<string>,
+  nowSec = BigInt(Math.floor(Date.now() / 1000)),
 ): void {
   assertQuoteNotConsumed(quoteHash, consumedQuoteHashes);
+  if (quote.deadline <= nowSec) {
+    throw new Error('Quote deadline has already expired');
+  }
   const payCfg = getTokenByAddress(quote.takerToken);
   const payRow = payCfg
     ? balances.find((row) => row.symbol === payCfg.symbol)
@@ -412,6 +416,30 @@ export function validateDemoSettlement(
       `Insufficient DarkVault ${payCfg?.symbol ?? 'taker token'} balance to settle quote`,
     );
   }
+}
+
+export function pruneConsumedMakerQuotes(
+  quotes: readonly DecryptedDeskQuote[],
+  makerAddress: Address | string,
+  consumedQuoteHashes: ReadonlySet<string>,
+  selectedQuoteId: string | null,
+): { quotes: DecryptedDeskQuote[]; selectedQuoteId: string | null } {
+  const makerLower = makerAddress.toLowerCase();
+  const prunedIds = new Set<string>();
+  const kept = quotes.filter((entry) => {
+    const isTargetConsumed =
+      entry.verified.quote.maker.toLowerCase() === makerLower &&
+      consumedQuoteHashes.has(entry.verified.quoteHash.toLowerCase());
+    if (isTargetConsumed) {
+      prunedIds.add(entry.id);
+      return false;
+    }
+    return true;
+  });
+  return {
+    quotes: kept,
+    selectedQuoteId: selectedQuoteId && prunedIds.has(selectedQuoteId) ? null : selectedQuoteId,
+  };
 }
 
 function extractQuote(item: VerifiedQuote | { verified: VerifiedQuote }): Quote {
@@ -1113,6 +1141,11 @@ export async function readMakerBond(
   })) as bigint;
 }
 
+function filterDeskLogs<T extends { address?: Address }>(logs: readonly T[], deskAddress: Address): T[] {
+  const deskLower = getAddress(deskAddress).toLowerCase();
+  return logs.filter((log) => Boolean(log.address) && getAddress(log.address!).toLowerCase() === deskLower);
+}
+
 export async function depositNativeToVault(
   walletClient: WalletClient,
   publicClient: PublicClient,
@@ -1129,7 +1162,10 @@ export async function depositNativeToVault(
     functionName: 'depositNative',
     value: amount,
   });
-  await publicClient.waitForTransactionReceipt({ hash });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== 'success') {
+    throw new Error(`depositNative transaction reverted (${hash})`);
+  }
   return hash;
 }
 
@@ -1161,7 +1197,10 @@ export async function depositErc20ToVault(
       functionName: 'approve',
       args: [desk, amount],
     });
-    await publicClient.waitForTransactionReceipt({ hash: approveHash });
+    const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
+    if (approveReceipt.status !== 'success') {
+      throw new Error(`ERC-20 approve transaction reverted (${approveHash})`);
+    }
   }
 
   const hash = await walletClient.writeContract({
@@ -1172,7 +1211,10 @@ export async function depositErc20ToVault(
     functionName: 'deposit',
     args: [tokenAddr, amount],
   });
-  await publicClient.waitForTransactionReceipt({ hash });
+  const depositReceipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (depositReceipt.status !== 'success') {
+    throw new Error(`ERC-20 deposit transaction reverted (${hash})`);
+  }
   return hash;
 }
 
@@ -1194,7 +1236,10 @@ export async function withdrawToStealth(
     functionName: 'withdrawTo',
     args: [getAddress(token), amount, getAddress(stealthRecipient)],
   });
-  await publicClient.waitForTransactionReceipt({ hash });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== 'success') {
+    throw new Error(`withdrawTo transaction reverted (${hash})`);
+  }
   return hash;
 }
 
@@ -1224,15 +1269,19 @@ export async function executeFillQuote(
   });
 
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`fillQuote transaction reverted (${txHash})`);
+  }
   const logs = parseEventLogs({
     abi: QORE_DARK_DESK_ABI,
-    logs: receipt.logs,
+    logs: filterDeskLogs(receipt.logs, desk),
     eventName: 'QuoteFilled',
   });
 
-  const tradeId =
-    logs[0]?.args.tradeId ??
-    computeTradeId(verifiedQuote.quoteHash, auditBundleHash, receipt.blockNumber);
+  const tradeId = logs[0]?.args.tradeId;
+  if (!tradeId) {
+    throw new Error(`QuoteFilled event log missing from receipt (${txHash})`);
+  }
 
   return { txHash, tradeId };
 }
@@ -1261,23 +1310,27 @@ export async function executeSlashMakerDefault(
   });
 
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`slashMakerDefault transaction reverted (${txHash})`);
+  }
   const logs = parseEventLogs({
     abi: QORE_DARK_DESK_ABI,
-    logs: receipt.logs,
+    logs: filterDeskLogs(receipt.logs, desk),
     eventName: 'MakerSlashed',
   });
 
   const eventArgs = logs[0]?.args;
-  const fallbackTotal = (verifiedQuote.quote.makerAmount * BigInt(PROTOCOL_CONSTANTS.slashBps)) / 10_000n;
-  const fallbackTaker = fallbackTotal / 2n;
+  if (!eventArgs) {
+    throw new Error(`MakerSlashed event log missing from receipt (${txHash})`);
+  }
 
   return {
-    quoteHash: eventArgs?.quoteHash ?? verifiedQuote.quoteHash,
-    maker: eventArgs?.maker ?? verifiedQuote.quote.maker,
-    bondToken: eventArgs?.bondToken ?? verifiedQuote.quote.makerToken,
-    slashedAmount: eventArgs?.slashedAmount ?? fallbackTotal,
-    takerCompensation: eventArgs?.takerCompensation ?? fallbackTaker,
-    treasuryShare: eventArgs?.treasuryShare ?? fallbackTotal - fallbackTaker,
+    quoteHash: eventArgs.quoteHash,
+    maker: eventArgs.maker,
+    bondToken: eventArgs.bondToken,
+    slashedAmount: eventArgs.slashedAmount,
+    takerCompensation: eventArgs.takerCompensation,
+    treasuryShare: eventArgs.treasuryShare,
     txHash,
     mode: 'onchain',
   };
@@ -1384,7 +1437,7 @@ export async function executeOpenTrancheEscrow(
   }
   const logs = parseEventLogs({
     abi: QORE_DARK_DESK_ABI,
-    logs: receipt.logs,
+    logs: filterDeskLogs(receipt.logs, desk),
     eventName: 'TrancheEscrowOpened',
   });
 
@@ -1421,7 +1474,7 @@ export async function executeReleaseTranche(
   }
   const logs = parseEventLogs({
     abi: QORE_DARK_DESK_ABI,
-    logs: receipt.logs,
+    logs: filterDeskLogs(receipt.logs, desk),
     eventName: 'TrancheReleased',
   });
 
@@ -1510,7 +1563,7 @@ export async function executeSettleNettedEpoch(
 
   const logs = parseEventLogs({
     abi: QORE_DARK_DESK_ABI,
-    logs: receipt.logs,
+    logs: filterDeskLogs(receipt.logs, desk),
     eventName: 'NettedEpochSettled',
   });
 
@@ -1588,12 +1641,59 @@ export function resolveNettingBatchTarget(
 export function validateDemoNettedSettlement(
   batch: NettedEpochBatch,
   balances: readonly VaultTokenBalances[],
-  quoteHashes: readonly Hex[],
+  queuedQuotes: readonly { quote: Quote; quoteHash: Hex }[],
   consumedQuoteHashes: ReadonlySet<string>,
+  nowSec = BigInt(Math.floor(Date.now() / 1000)),
 ): void {
-  for (const qHash of quoteHashes) {
-    assertQuoteNotConsumed(qHash, consumedQuoteHashes);
+  if (batch.deadline <= nowSec) {
+    throw new Error('Netted batch deadline has already expired');
   }
+  if (queuedQuotes.length !== batch.fillCount) {
+    throw new Error(
+      `Netted batch fillCount (${batch.fillCount}) does not match queued quotes (${queuedQuotes.length})`,
+    );
+  }
+  if (!Array.isArray(batch.consumedQuotes) || batch.consumedQuotes.length !== queuedQuotes.length) {
+    throw new Error(
+      `Netted batch consumedQuotes length (${batch.consumedQuotes?.length ?? 0}) does not match queued quotes (${queuedQuotes.length})`,
+    );
+  }
+
+  const seenNonces = new Set<string>();
+  const seenGroupIds = new Set<string>();
+  for (let i = 0; i < queuedQuotes.length; i++) {
+    const { quote: q, quoteHash } = queuedQuotes[i];
+    assertQuoteNotConsumed(quoteHash, consumedQuoteHashes);
+    if (q.deadline <= nowSec) {
+      throw new Error(`Queued quote #${i + 1} deadline has already expired`);
+    }
+    const ref = batch.consumedQuotes[i];
+    const makerNorm = getAddress(q.maker).toLowerCase();
+    if (
+      !ref ||
+      getAddress(ref.maker).toLowerCase() !== makerNorm ||
+      ref.nonce !== q.nonce ||
+      ref.inventoryGroupId !== q.inventoryGroupId
+    ) {
+      throw new Error(`Netted batch consumedQuotes[${i}] does not match queued quote #${i + 1}`);
+    }
+    const nonceKey = `${makerNorm}:${ref.nonce.toString()}`;
+    if (seenNonces.has(nonceKey)) {
+      throw new Error(`Duplicate consumed quote nonce ${ref.nonce.toString()} in batch`);
+    }
+    seenNonces.add(nonceKey);
+
+    if (ref.inventoryGroupId !== 0n) {
+      const groupKey = `${makerNorm}:${ref.inventoryGroupId.toString()}`;
+      if (seenGroupIds.has(groupKey)) {
+        throw new Error(
+          `Duplicate consumed inventoryGroupId ${ref.inventoryGroupId.toString()} in batch`,
+        );
+      }
+      seenGroupIds.add(groupKey);
+    }
+  }
+
   const partyALower = getAddress(batch.partyA).toLowerCase();
   for (const d of batch.deltas) {
     if (getAddress(d.from).toLowerCase() === partyALower) {
@@ -1660,6 +1760,12 @@ export async function cosignNettedBatchWithSandboxMaker(
   if (unsealedProposal.quotes.length !== batch.fillCount) {
     throw new Error('Netted batch fillCount mismatch');
   }
+  if (
+    !Array.isArray(batch.consumedQuotes) ||
+    batch.consumedQuotes.length !== unsealedProposal.quotes.length
+  ) {
+    throw new Error('Netted batch consumedQuotes count mismatch');
+  }
 
   for (let i = 0; i < unsealedProposal.quotes.length; i++) {
     const rec = unsealedProposal.quotes[i];
@@ -1669,6 +1775,21 @@ export async function cosignNettedBatchWithSandboxMaker(
     }
     if (getAddress(q.taker).toLowerCase() !== getAddress(batch.partyA).toLowerCase()) {
       throw new Error(`Quote #${i} taker mismatch`);
+    }
+    if (q.deadline <= nowSec) {
+      throw new Error(`Quote #${i} deadline expired`);
+    }
+    if (batch.deadline > q.deadline) {
+      throw new Error(`Batch deadline exceeds quote #${i} deadline`);
+    }
+    const ref = batch.consumedQuotes[i];
+    if (
+      !ref ||
+      getAddress(ref.maker).toLowerCase() !== getAddress(q.maker).toLowerCase() ||
+      ref.nonce !== q.nonce ||
+      ref.inventoryGroupId !== q.inventoryGroupId
+    ) {
+      throw new Error(`Netted batch consumedQuotes[${i}] does not match quotes[${i}]`);
     }
     const qHash = hashQuote(chainId, deskAddress, q);
     if (qHash.toLowerCase() !== rec.quoteHash.toLowerCase()) {

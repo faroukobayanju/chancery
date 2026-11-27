@@ -75,6 +75,7 @@ import {
   getAnchoredAuditHash,
   getSandboxMakerDirectory,
   postRelayAuditBundle,
+  pruneConsumedMakerQuotes,
   readDeskPqcKeyHash,
   readProtocolFeeBps,
   readRoomInfo,
@@ -227,7 +228,7 @@ export default function HomePage() {
   // Chain 9800 & Vault state
   const [hasLiveDesk, setHasLiveDesk] = useState<boolean>(false);
   const [pqcStatus, setPqcStatus] = useState<PqcKeyStatusInfo | null>(null);
-  const [roomId, setRoomId] = useState<bigint>(1n);
+  const [roomId, setRoomId] = useState<bigint>(0n);
   const [roomInfo, setRoomInfo] = useState<OnchainRoomInfo | null>(null);
   const [demoBalances, setDemoBalances] = useState<VaultTokenBalances[]>(() =>
     buildDemoSeededVaultBalances(),
@@ -311,11 +312,39 @@ export default function HomePage() {
   const takerKemKeysRef = useRef(takerKemKeys);
   const makersRef = useRef(makers);
   const roomIdRef = useRef(roomId);
-  const roomEpochRef = useRef<bigint>(1n);
+  const roomEpochRef = useRef<bigint>(0n);
   const activeRfqRef = useRef<RfqPayload | null>(activeRfq);
+  const prevActiveAddressRef = useRef<Address | null>(activeAddress);
 
   const effectiveRoomEpoch =
     roomId === 0n ? 0n : roomInfo && roomInfo.active && roomInfo.epoch > 0n ? roomInfo.epoch : 1n;
+
+  useEffect(() => {
+    const prev = prevActiveAddressRef.current;
+    if (prev?.toLowerCase() === activeAddress?.toLowerCase()) return;
+    prevActiveAddressRef.current = activeAddress;
+
+    setActiveRfq(null);
+    setRawQuotes([]);
+    setSelectedQuoteId(null);
+    setNettingQueue([]);
+    setStagedNettedBatch(null);
+    setMakerCosign(null);
+    setAuditEnvelope(null);
+    setAuditBundleHash(null);
+    setOnchainAnchoredHash(null);
+    setLastSettledReceipt(null);
+    setLastSlashReceipt(null);
+    setLastNettedReceipt(null);
+    setVanguardPulled(false);
+    setDeskError(null);
+    setNettedError(null);
+    pendingSampleRfqsRef.current.clear();
+    for (const pending of pendingCosignResolversRef.current.values()) {
+      pending.reject(new Error('Active session changed while waiting for Maker co-signature'));
+    }
+    pendingCosignResolversRef.current.clear();
+  }, [activeAddress]);
 
   useEffect(() => {
     takerKemKeysRef.current = takerKemKeys;
@@ -389,6 +418,10 @@ export default function HomePage() {
         setProtocolFeeBps(0);
         setTakerDeskPqcKeyBound(false);
       }
+    } catch (err) {
+      setDeskError(
+        `Chain 9800 sync warning: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setIsSyncingChain(false);
     }
@@ -965,6 +998,10 @@ export default function HomePage() {
 
     try {
       assertQuoteNotConsumed(winner.verified.quoteHash, consumedQuoteHashes);
+      const nowSec = BigInt(Math.floor(Date.now() / 1000));
+      if (winner.verified.quote.deadline <= nowSec) {
+        throw new Error('Quote deadline has already expired');
+      }
 
       const isLiveExecution = sessionMode === 'qorex' && hasLiveDesk;
       if (isLiveExecution && !walletClient) {
@@ -1065,6 +1102,10 @@ export default function HomePage() {
 
     try {
       assertQuoteNotConsumed(winner.verified.quoteHash, consumedQuoteHashes);
+      const nowSec = BigInt(Math.floor(Date.now() / 1000));
+      if (winner.verified.quote.deadline <= nowSec) {
+        throw new Error('Quote deadline has already expired');
+      }
       const bpsCheck = validateChunkBps(config.chunkBps);
       if (!bpsCheck.valid) throw new Error(bpsCheck.reason);
       const intervalCheck = validateMinBlockInterval(config.minBlockInterval);
@@ -1331,22 +1372,17 @@ export default function HomePage() {
         m.deskName.toLowerCase().includes('vanguard'),
       );
       const vanguardAddr = (vanguardEntry?.makerAddress ?? vanguardId.address).toLowerCase();
+      const nowSecBig = BigInt(Math.floor(Date.now() / 1000));
 
       let vanguardQuote = rawQuotes.find(
         (q) =>
           q.verified.quote.maker.toLowerCase() === vanguardAddr &&
-          !consumedQuoteHashes.has(q.verified.quoteHash.toLowerCase()),
+          !consumedQuoteHashes.has(q.verified.quoteHash.toLowerCase()) &&
+          q.verified.quote.deadline > nowSecBig,
       );
 
       // Ensure we hold a real unexpired ML-DSA-87 signed Vanguard quote before pulling
       if (!vanguardQuote) {
-        const staleExisting = rawQuotes.find(
-          (q) => q.verified.quote.maker.toLowerCase() === vanguardAddr,
-        );
-        if (staleExisting) {
-          assertQuoteNotConsumed(staleExisting.verified.quoteHash, consumedQuoteHashes);
-        }
-
         const takerToken = getTokenBySymbol(takerTokenSymbol);
         const makerToken = getTokenBySymbol(makerTokenSymbol);
         const nowSec = Math.floor(Date.now() / 1000);
@@ -1364,44 +1400,97 @@ export default function HomePage() {
         };
         setActiveRfq(rfq);
 
-        const targetKem: KemRecipient = vanguardEntry
-          ? {
-              mlkemPublicKey: hexToBytes(vanguardEntry.kemRecipient.mlkemPublicKeyHex),
-              x25519PublicKey: vanguardEntry.kemRecipient.x25519PublicKeyHex
-                ? hexToBytes(vanguardEntry.kemRecipient.x25519PublicKeyHex)
-                : undefined,
+        if (relayMode === 'live') {
+          if (!vanguardEntry) {
+            throw new Error(
+              'Vanguard RWA Desk is not registered on the live relay — wait for maker directory sync or switch to sandbox mode.',
+            );
+          }
+          if (wsRef.current?.readyState !== WebSocket.OPEN) {
+            throw new Error(
+              'Live relay WebSocket is disconnected — reconnect relay to request a live Vanguard quote.',
+            );
+          }
+          const liveKem: KemRecipient = {
+            mlkemPublicKey: hexToBytes(vanguardEntry.kemRecipient.mlkemPublicKeyHex),
+            x25519PublicKey: vanguardEntry.kemRecipient.x25519PublicKeyHex
+              ? hexToBytes(vanguardEntry.kemRecipient.x25519PublicKeyHex)
+              : undefined,
+          };
+          const rfqEnv = await sealRfqEnvelope(
+            rfq,
+            [liveKem],
+            roomId !== 0n ? auditorIdentity.kemRecipient : undefined,
+          );
+          const rfqKey = rfq.rfqId.toLowerCase();
+          pendingSampleRfqsRef.current.set(rfqKey, {
+            rfq,
+            targetMakerLower: vanguardAddr,
+            collected: [],
+          });
+          try {
+            wsRef.current.send(
+              JSON.stringify({
+                type: 'rfq:broadcast',
+                envelope: serializeEnvelope(rfqEnv),
+              }),
+            );
+            const waitUntil = Date.now() + 3000;
+            while (Date.now() < waitUntil) {
+              const slot = pendingSampleRfqsRef.current.get(rfqKey);
+              const found = slot?.collected.find(
+                (c) => c.verified.quote.maker.toLowerCase() === vanguardAddr,
+              );
+              if (found) {
+                vanguardQuote = found;
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 60));
             }
-          : vanguardId.kemRecipient;
-
-        const rfqEnv = await sealRfqEnvelope(
-          rfq,
-          [targetKem],
-          roomId !== 0n ? auditorIdentity.kemRecipient : undefined,
-        );
-        const { envelopes } = await generateSandboxQuotesForRfq(rfqEnv, {
-          chainId: CHAIN_CONFIG.evmChainId,
-          deskAddress: DEFAULT_DESK_ADDRESS,
-          auditorKemRecipient: auditorIdentity.kemRecipient,
-          vanguardRoguePulled: false,
-        });
-        if (envelopes.length === 0) {
-          throw new Error('Could not obtain Vanguard RWA Desk quote for slash simulation');
+          } finally {
+            pendingSampleRfqsRef.current.delete(rfqKey);
+          }
+          if (!vanguardQuote) {
+            throw new Error(
+              'Timed out awaiting a live Vanguard RWA Desk quote over WS relay — ensure Vanguard is online and funded.',
+            );
+          }
+          setRawQuotes((prev) =>
+            prev.some((p) => p.verified.quoteHash === vanguardQuote!.verified.quoteHash)
+              ? prev
+              : [...prev, vanguardQuote!],
+          );
+        } else {
+          const rfqEnv = await sealRfqEnvelope(
+            rfq,
+            [vanguardId.kemRecipient],
+            roomId !== 0n ? auditorIdentity.kemRecipient : undefined,
+          );
+          const { envelopes } = await generateSandboxQuotesForRfq(rfqEnv, {
+            chainId: CHAIN_CONFIG.evmChainId,
+            deskAddress: DEFAULT_DESK_ADDRESS,
+            auditorKemRecipient: auditorIdentity.kemRecipient,
+            vanguardRoguePulled: false,
+          });
+          if (envelopes.length === 0) {
+            throw new Error('Could not obtain Vanguard RWA Desk quote for slash simulation');
+          }
+          const verified = await unsealAndVerifyQuote(
+            envelopes[0],
+            takerKemKeys,
+            CHAIN_CONFIG.evmChainId,
+            DEFAULT_DESK_ADDRESS,
+            roomId === 0n ? undefined : effectiveRoomEpoch,
+          );
+          vanguardQuote = {
+            id: `${verified.quote.maker.toLowerCase()}-${verified.quote.nonce.toString()}`,
+            deskName: 'Vanguard RWA Desk',
+            verified,
+            envelope: envelopes[0],
+            receivedAtMs: Date.now(),
+          };
+          setRawQuotes((prev) => [...prev, vanguardQuote!]);
         }
-        const verified = await unsealAndVerifyQuote(
-          envelopes[0],
-          takerKemKeys,
-          CHAIN_CONFIG.evmChainId,
-          DEFAULT_DESK_ADDRESS,
-          roomId === 0n ? undefined : effectiveRoomEpoch,
-        );
-        vanguardQuote = {
-          id: `${verified.quote.maker.toLowerCase()}-${verified.quote.nonce.toString()}`,
-          deskName: 'Vanguard RWA Desk',
-          verified,
-          envelope: envelopes[0],
-          receivedAtMs: Date.now(),
-        };
-        setRawQuotes((prev) => [...prev, vanguardQuote!]);
       }
 
       assertQuoteNotConsumed(vanguardQuote.verified.quoteHash, consumedQuoteHashes);
@@ -1478,6 +1567,19 @@ export default function HomePage() {
           action: 'restock',
         });
       }
+      const vanguardId = deriveDeterministicIdentity(SANDBOX_MAKER_SEEDS.vanguard);
+      const vanguardEntry = makers.find((m) =>
+        m.deskName.toLowerCase().includes('vanguard'),
+      );
+      const vanguardAddr = (vanguardEntry?.makerAddress ?? vanguardId.address).toLowerCase();
+      const pruned = pruneConsumedMakerQuotes(
+        rawQuotes,
+        vanguardAddr,
+        consumedQuoteHashes,
+        selectedQuoteId,
+      );
+      setRawQuotes(pruned.quotes);
+      setSelectedQuoteId(pruned.selectedQuoteId);
       setVanguardPulled(false);
       setLastSlashReceipt(null);
     } catch (err) {
@@ -1884,6 +1986,11 @@ export default function HomePage() {
         fillCount: nettingQueue.length,
         auditBundleHash: `0x${'00'.repeat(32)}`,
         deltas: calc.deltas,
+        consumedQuotes: nettingQueue.map((item) => ({
+          maker: getAddress(item.quoteEntry.verified.quote.maker),
+          nonce: item.quoteEntry.verified.quote.nonce,
+          inventoryGroupId: item.quoteEntry.verified.quote.inventoryGroupId,
+        })),
       };
 
       const auditBundlePayload: AuditBundlePayload = {
@@ -2036,7 +2143,25 @@ export default function HomePage() {
 
     try {
       const { batch, batchHash, auditBundleHash: bundleHash, sealedAudit } = stagedNettedBatch;
+      if (!activeAddress || activeAddress.toLowerCase() !== batch.partyA.toLowerCase()) {
+        throw new Error(
+          `Active session (${activeAddress ?? 'none'}) does not match staged batch partyA (${batch.partyA})`,
+        );
+      }
+      const nowSec = BigInt(Math.floor(Date.now() / 1000));
+      if (batch.deadline <= nowSec) {
+        throw new Error('Netted batch deadline has already expired');
+      }
+      for (let i = 0; i < nettingQueue.length; i++) {
+        if (nettingQueue[i].quoteEntry.verified.quote.deadline <= nowSec) {
+          throw new Error(`Queued quote #${i + 1} deadline has already expired`);
+        }
+      }
       const queuedHashes = nettingQueue.map((item) => item.quoteEntry.verified.quoteHash);
+      const queuedForValidation = nettingQueue.map((item) => ({
+        quote: item.quoteEntry.verified.quote,
+        quoteHash: item.quoteEntry.verified.quoteHash,
+      }));
 
       const sigBValid = verifyNettedBatchSignature(
         batch,
@@ -2101,7 +2226,13 @@ export default function HomePage() {
         }
         await syncChainState();
       } else {
-        validateDemoNettedSettlement(batch, demoBalances, queuedHashes, consumedQuoteHashes);
+        validateDemoNettedSettlement(
+          batch,
+          demoBalances,
+          queuedForValidation,
+          consumedQuoteHashes,
+          nowSec,
+        );
         const partyALower = batch.partyA.toLowerCase();
         const partyAOutgoing = batch.deltas.reduce(
           (sum, d) => (d.from.toLowerCase() === partyALower ? sum + d.amount : sum),
@@ -2189,7 +2320,7 @@ export default function HomePage() {
                     QOREDARK
                   </span>
                   <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                    LAYER 1 OTC
+                    PQC DARK OTC
                   </span>
                 </div>
                 <p className="text-[11px] text-[#8899B4]">

@@ -463,6 +463,18 @@ describe('QoreDark Maker SDK — PricingEngine', () => {
         fillCount: 2,
         auditBundleHash: `0x${'b2'.repeat(32)}` as Hex,
         deltas: batchOverrides.deltas ?? calc.deltas,
+        consumedQuotes: batchOverrides.consumedQuotes ?? [
+          {
+            maker: r1.quote.maker,
+            nonce: r1.quote.nonce,
+            inventoryGroupId: r1.quote.inventoryGroupId,
+          },
+          {
+            maker: r2.quote.maker,
+            nonce: r2.quote.nonce,
+            inventoryGroupId: r2.quote.inventoryGroupId,
+          },
+        ],
       };
       return {
         version: 1,
@@ -800,6 +812,18 @@ describe('QoreDark Maker SDK — PricingEngine', () => {
             fillCount: 2,
             auditBundleHash: `0x${'c2'.repeat(32)}` as Hex,
             deltas: calc.deltas,
+            consumedQuotes: [
+              {
+                maker: r1.quote.maker,
+                nonce: r1.quote.nonce,
+                inventoryGroupId: r1.quote.inventoryGroupId,
+              },
+              {
+                maker: r2.quote.maker,
+                nonce: r2.quote.nonce,
+                inventoryGroupId: r2.quote.inventoryGroupId,
+              },
+            ],
           },
           quotes: [r1, r2],
           takerKemRecipient: recipientOf(takerKem),
@@ -875,5 +899,158 @@ describe('QoreDark Maker SDK — PricingEngine', () => {
     } finally {
       await new Promise<void>((resolve) => rpcServer.close(() => resolve()));
     }
+  });
+
+  it('rejects netted batch proposal when consumedQuotes omits, reorders, or alters constituent quote nonce/inventoryGroupId', async () => {
+    const id = deriveMakerKeysFromSeed('test:netting-consumed-refs-maker');
+    const takerKem = sealKeysFromSeed(deterministicSeed(91));
+    const takerAddr = '0x2222222222222222222222222222222222222222' as Address;
+    const deskAddr = '0x0000000000000000000000000000000000009800' as Address;
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+    const client = new DarkMakerClient({
+      relayUrl: 'http://127.0.0.1:8787',
+      deskName: 'Strict ConsumedRefs Maker',
+      makerAddress: id.address,
+      deskAddress: deskAddr,
+      chainId: CHAIN_CONFIG.evmChainId,
+      kemKeys: id.kemKeys,
+      pqcKeys: id.pqcKeys,
+      supportedRoomIds: [0n],
+      inventory: {
+        [TOKENS.fUSD.address]: 200_000n * 10n ** 6n,
+        [TOKENS.fETH.address]: 50n * 10n ** 18n,
+      },
+    });
+
+    const q1: Quote = {
+      rfqId: `0x${'41'.repeat(32)}`,
+      roomId: 0n,
+      roomEpoch: 0n,
+      maker: id.address,
+      taker: takerAddr,
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 32_000n * 10n ** 6n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      deadline: nowSec + 120n,
+      nonce: 101n,
+      inventoryGroupId: 801n,
+    };
+    const q2: Quote = {
+      rfqId: `0x${'42'.repeat(32)}`,
+      roomId: 0n,
+      roomEpoch: 0n,
+      maker: id.address,
+      taker: takerAddr,
+      makerToken: TOKENS.fETH.address,
+      makerAmount: 6n * 10n ** 18n,
+      takerToken: TOKENS.fUSD.address,
+      takerAmount: 19_000n * 10n ** 6n,
+      deadline: nowSec + 120n,
+      nonce: 102n,
+      inventoryGroupId: 802n,
+    };
+
+    const signRec = async (q: Quote) => {
+      const env = await signAndSealQuote(
+        q,
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+        id.pqcKeys.secretKey,
+        id.pqcKeys.publicKey,
+        recipientOf(takerKem),
+      );
+      const verified = await unsealAndVerifyQuote(
+        env,
+        takerKem,
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+      );
+      return {
+        quote: verified.quote,
+        quoteHash: verified.quoteHash,
+        makerSignatureHex: verified.makerSignatureHex,
+        makerPublicKeyHex: verified.makerPublicKeyHex,
+        selected: true,
+      };
+    };
+
+    const r1 = await signRec(q1);
+    const r2 = await signRec(q2);
+    const calc = computeNetDeltas([r1.quote, r2.quote], takerAddr, id.address);
+
+    const validBatch: NettedEpochBatch = {
+      batchId: `0x${'e1'.repeat(32)}` as Hex,
+      roomId: 0n,
+      roomEpoch: 0n,
+      partyA: takerAddr,
+      partyB: getAddress(id.address),
+      deadline: nowSec + 120n,
+      nonce: 1100n,
+      fillCount: 2,
+      auditBundleHash: `0x${'f1'.repeat(32)}` as Hex,
+      deltas: calc.deltas,
+      consumedQuotes: [
+        { maker: r1.quote.maker, nonce: r1.quote.nonce, inventoryGroupId: r1.quote.inventoryGroupId },
+        { maker: r2.quote.maker, nonce: r2.quote.nonce, inventoryGroupId: r2.quote.inventoryGroupId },
+      ],
+    };
+
+    const makeProposal = (batch: NettedEpochBatch): NettingProposalPayload => ({
+      version: 1,
+      kind: 'netting-propose',
+      batch,
+      quotes: [r1, r2],
+      takerKemRecipient: recipientOf(takerKem),
+      createdAt: Number(nowSec),
+    });
+
+    // 1. Omitted ref (length 1 != 2)
+    await expect(
+      client.cosignNettedBatchProposal(
+        makeProposal({ ...validBatch, consumedQuotes: [validBatch.consumedQuotes[0]] }),
+      ),
+    ).rejects.toThrow(/consumedQuotes/i);
+
+    // 2. Altered nonce
+    await expect(
+      client.cosignNettedBatchProposal(
+        makeProposal({
+          ...validBatch,
+          consumedQuotes: [
+            { ...validBatch.consumedQuotes[0], nonce: 999999n },
+            validBatch.consumedQuotes[1],
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/consumedQuotes/i);
+
+    // 3. Altered inventoryGroupId
+    await expect(
+      client.cosignNettedBatchProposal(
+        makeProposal({
+          ...validBatch,
+          consumedQuotes: [
+            validBatch.consumedQuotes[0],
+            { ...validBatch.consumedQuotes[1], inventoryGroupId: 0n },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/consumedQuotes/i);
+
+    // 4. Reordered refs
+    await expect(
+      client.cosignNettedBatchProposal(
+        makeProposal({
+          ...validBatch,
+          consumedQuotes: [validBatch.consumedQuotes[1], validBatch.consumedQuotes[0]],
+        }),
+      ),
+    ).rejects.toThrow(/consumedQuotes/i);
+
+    // 5. Valid exact match co-signs cleanly
+    const ok = await client.cosignNettedBatchProposal(makeProposal(validBatch));
+    expect(ok.cosignPayload.batchId).toBe(validBatch.batchId);
   });
 });

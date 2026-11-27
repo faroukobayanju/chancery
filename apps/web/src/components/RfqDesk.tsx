@@ -197,6 +197,9 @@ export function RfqDesk({
 
   const selectedQuote =
     rankedQuotes.find((q) => q.id === selectedQuoteId) ?? rankedQuotes[0] ?? null;
+  const selectedQuoteExpired = selectedQuote
+    ? Number(selectedQuote.verified.quote.deadline) <= nowSec
+    : false;
 
   const parseAmountSafe = (): bigint | null => {
     try {
@@ -644,6 +647,7 @@ export function RfqDesk({
                 4,
               );
               const ttlRemaining = Math.max(0, Number(q.deadline) - nowSec);
+              const isExpired = Number(q.deadline) <= nowSec;
               const isBest = idx === 0;
               const isSelected = selectedQuote?.id === entry.id;
               const isConsumed = consumedQuoteHashes.has(
@@ -655,7 +659,7 @@ export function RfqDesk({
                   key={entry.id}
                   onClick={() => onSelectQuote(entry.id)}
                   className={`cursor-pointer rounded border p-3 transition ${
-                    isConsumed
+                    isConsumed || isExpired
                       ? 'border-slate-700/80 bg-[#0B0F17]/70 opacity-70'
                       : isSelected
                         ? 'border-emerald-500/60 bg-emerald-500/10'
@@ -672,6 +676,11 @@ export function RfqDesk({
                       {isConsumed && (
                         <span className="rounded bg-slate-700 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200">
                           CONSUMED
+                        </span>
+                      )}
+                      {!isConsumed && isExpired && (
+                        <span className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+                          EXPIRED
                         </span>
                       )}
                       <span className="text-xs font-semibold text-[#E6EDF7]">
@@ -735,17 +744,19 @@ export function RfqDesk({
                         return (
                           <button
                             type="button"
-                            disabled={isConsumed || alreadyQueued || !compatible}
+                            disabled={isConsumed || isExpired || alreadyQueued || !compatible}
                             onClick={(e) => {
                               e.stopPropagation();
                               onQueueQuoteForNetting(entry);
                             }}
                             title={
-                              alreadyQueued
-                                ? 'Already queued in Netted Batch'
-                                : !compatible
-                                  ? 'Same Maker & Room required for bilateral netting'
-                                  : 'Add quote to bilateral Netted Batch'
+                              isExpired
+                                ? 'Quote expired — broadcast a fresh RFQ'
+                                : alreadyQueued
+                                  ? 'Already queued in Netted Batch'
+                                  : !compatible
+                                    ? 'Same Maker & Room required for bilateral netting'
+                                    : 'Add quote to bilateral Netted Batch'
                             }
                             className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition ${
                               alreadyQueued
@@ -836,22 +847,32 @@ export function RfqDesk({
 
                 {settlementMode === 'instant' ? (
                   selectedQuote ? (
-                    <button
-                      type="button"
-                      disabled={
-                        isSettling ||
-                        consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
-                      }
-                      onClick={() => onExecuteAtomicDvp(selectedQuote)}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded bg-cyan-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-[#070B12] shadow transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Zap className="h-4 w-4" />
-                      {isSettling
-                        ? 'Anchoring Audit Bundle & Executing Atomic DvP...'
-                        : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
-                          ? `Quote Consumed (${selectedQuote.deskName})`
-                          : `Execute Atomic DvP with ${selectedQuote.deskName}`}
-                    </button>
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        disabled={
+                          isSettling ||
+                          selectedQuoteExpired ||
+                          consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
+                        }
+                        onClick={() => onExecuteAtomicDvp(selectedQuote)}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded bg-cyan-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-[#070B12] shadow transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Zap className="h-4 w-4" />
+                        {isSettling
+                          ? 'Anchoring Audit Bundle & Executing Atomic DvP...'
+                          : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
+                            ? `Quote Consumed (${selectedQuote.deskName})`
+                            : selectedQuoteExpired
+                              ? `Quote Expired (${selectedQuote.deskName})`
+                              : `Execute Atomic DvP with ${selectedQuote.deskName}`}
+                      </button>
+                      {selectedQuoteExpired && (
+                        <p className="text-[11px] text-amber-300">
+                          Selected quote TTL expired — broadcast a fresh RFQ above before settling.
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     <p className="border-t border-[#1E2A40] pt-3 text-xs text-[#8899B4]">
                       Broadcast a sealed RFQ above and select a quote to execute Instant DvP, or
@@ -884,6 +905,7 @@ export function RfqDesk({
                           <button
                             type="button"
                             disabled={
+                              selectedQuoteExpired ||
                               consumedQuoteHashes.has(
                                 selectedQuote.verified.quoteHash.toLowerCase(),
                               ) ||
@@ -897,7 +919,7 @@ export function RfqDesk({
                             className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[11px] text-cyan-200 hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Plus className="h-3.5 w-3.5" />
-                            Queue Selected Quote
+                            {selectedQuoteExpired ? 'Selected Quote Expired' : 'Queue Selected Quote'}
                           </button>
                         )}
                         <button
@@ -1174,6 +1196,7 @@ export function RfqDesk({
                       type="button"
                       disabled={
                         isSettling ||
+                        selectedQuoteExpired ||
                         consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase()) ||
                         !chunkValidation.valid ||
                         !intervalValidation.valid ||
@@ -1193,10 +1216,17 @@ export function RfqDesk({
                         ? 'Anchoring Audit Bundle & Opening Tranche Escrow...'
                         : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
                           ? `Quote Consumed (${selectedQuote.deskName})`
-                          : !validStealthAddr
-                            ? 'Enter or Generate Fresh Stealth Address to Open Escrow'
-                            : `Open Split-Tranche Escrow (${chunkBps.length} Chunks) with ${selectedQuote.deskName}`}
+                          : selectedQuoteExpired
+                            ? `Quote Expired (${selectedQuote.deskName})`
+                            : !validStealthAddr
+                              ? 'Enter or Generate Fresh Stealth Address to Open Escrow'
+                              : `Open Split-Tranche Escrow (${chunkBps.length} Chunks) with ${selectedQuote.deskName}`}
                     </button>
+                    {selectedQuoteExpired && (
+                      <p className="text-[11px] text-amber-300">
+                        Selected quote TTL expired — broadcast a fresh RFQ above before opening an escrow.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <p className="border-t border-[#1E2A40] pt-3 text-xs text-[#8899B4]">

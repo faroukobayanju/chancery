@@ -33,6 +33,17 @@ import {
   type VaultTokenBalances,
 } from '../lib/deskClient';
 
+function formatRawNotional(value: bigint): string {
+  if (value <= 0n) return '0';
+  if (value < 1_000_000n) return value.toLocaleString('en-US');
+  if (value < 1_000_000_000n) return `${(Number(value) / 1e6).toFixed(2)}M`;
+  if (value < 1_000_000_000_000n) return `${(Number(value) / 1e9).toFixed(2)}B`;
+  if (value < 1_000_000_000_000_000n) return `${(Number(value) / 1e12).toFixed(2)}T`;
+  const digits = value.toString();
+  const lead = Number(digits.slice(0, 4)) / 1000;
+  return `${lead.toFixed(2)}e+${digits.length - 1}`;
+}
+
 export interface VaultPanelProps {
   sessionMode: 'qorex' | 'demo' | 'disconnected';
   activeAddress: Address | null;
@@ -324,10 +335,11 @@ export function VaultPanel({
           </div>
           <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2.5">
             <div className="text-[10px] uppercase tracking-wider text-[#586984]">Notional Raw</div>
-            <div className="mt-1 truncate font-mono text-xs font-semibold text-cyan-300 tabular-nums">
-              {takerStats.settledNotional > 0n
-                ? shortHex(takerStats.settledNotional.toString(), 6, 2)
-                : '0'}
+            <div
+              title={takerStats.settledNotional.toLocaleString('en-US')}
+              className="mt-1 truncate font-mono text-xs font-semibold text-cyan-300 tabular-nums"
+            >
+              {formatRawNotional(takerStats.settledNotional)}
             </div>
           </div>
         </div>

@@ -175,6 +175,18 @@ export interface SerializedNetDelta {
   amount: string;
 }
 
+export interface ConsumedQuoteRef {
+  maker: Address;
+  nonce: bigint;
+  inventoryGroupId: bigint;
+}
+
+export interface SerializedConsumedQuoteRef {
+  maker: Address;
+  nonce: string;
+  inventoryGroupId: string;
+}
+
 export interface NettedEpochBatch {
   batchId: Hex;
   roomId: bigint;
@@ -186,6 +198,7 @@ export interface NettedEpochBatch {
   fillCount: number;
   auditBundleHash: Hex;
   deltas: NetDelta[];
+  consumedQuotes: ConsumedQuoteRef[];
 }
 
 export interface SerializedNettedEpochBatch {
@@ -199,6 +212,7 @@ export interface SerializedNettedEpochBatch {
   fillCount: number;
   auditBundleHash: Hex;
   deltas: SerializedNetDelta[];
+  consumedQuotes: SerializedConsumedQuoteRef[];
 }
 
 export interface NettingTokenFlow {

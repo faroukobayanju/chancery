@@ -42,21 +42,29 @@ import {
   canQueueQuoteForNetting,
   computeTrancheSchedule,
   cosignNettedBatchWithSandboxMaker,
+  depositErc20ToVault,
+  depositNativeToVault,
+  executeFillQuote,
   executeOpenTrancheEscrow,
   executeReleaseTranche,
   executeSettleNettedEpoch,
+  executeSlashMakerDefault,
   flipCiphertextByte,
   generateRandomChunkBps,
   getSandboxMakerDirectory,
   inspectAuditBundle,
+  pruneConsumedMakerQuotes,
   readProtocolFeeBps,
   resolveNettingBatchTarget,
   runLocalPqcRfqRound,
   sortQuotesByBestPrice,
   validateChunkBps,
   validateDeliveredQuote,
+  validateDemoNettedSettlement,
   validateDemoSettlement,
   validateMinBlockInterval,
+  withdrawToStealth,
+  type DecryptedDeskQuote,
   type NettedBatchQueueEntry,
 } from '../lib/deskClient';
 
@@ -881,6 +889,10 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
       fillCount: 2,
       auditBundleHash,
       deltas: calc.deltas,
+      consumedQuotes: [
+        { maker: v1.quote.maker, nonce: v1.quote.nonce, inventoryGroupId: v1.quote.inventoryGroupId },
+        { maker: v2.quote.maker, nonce: v2.quote.nonce, inventoryGroupId: v2.quote.inventoryGroupId },
+      ],
     };
 
     const proposal: NettingProposalPayload = {
@@ -906,6 +918,22 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
       takerKemRecipient: taker.kemRecipient,
       createdAt: Number(nowSec),
     };
+
+    await expect(
+      cosignNettedBatchWithSandboxMaker(
+        {
+          ...proposal,
+          batch: {
+            ...batch,
+            consumedQuotes: [{ ...batch.consumedQuotes[0], nonce: 999n }, batch.consumedQuotes[1]],
+          },
+        },
+        taker.kemKeys,
+        CHAIN_CONFIG.evmChainId,
+        DEFAULT_DESK_ADDRESS,
+        auditor.kemRecipient,
+      ),
+    ).rejects.toThrow(/consumedQuotes/i);
 
     const cosignRes = await cosignNettedBatchWithSandboxMaker(
       proposal,
@@ -1081,5 +1109,338 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
     const queue64 = Array.from({ length: 64 }, (_, i) => makeQueueItem(i, 0n, 0n));
     const validExtraCandidate = makeQueueItem(101, 0n, 0n, makerA).quoteEntry;
     expect(canQueueQuoteForNetting(queue64, validExtraCandidate, new Set()).ok).toBe(false);
+  });
+
+  it('Layer 1 write helpers fail closed on reverted receipts, missing logs, and spoofed log addresses', async () => {
+    const maker: Address = '0x1111111111111111111111111111111111111111';
+    const taker: Address = '0x2222222222222222222222222222222222222222';
+    const unrelatedContract: Address = '0x9999999999999999999999999999999999999999';
+    const deskAddress: Address = DEFAULT_DESK_ADDRESS;
+    const txHash: Hex = '0x8888888888888888888888888888888888888888888888888888888888888888';
+    const auditBundleHash: Hex = '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+    const tradeId: Hex = '0x7777777777777777777777777777777777777777777777777777777777777777';
+
+    const verifiedQuote = makeStubVerifiedQuote({
+      maker,
+      makerAmount: 32_000n * 10n ** 6n,
+      takerAmount: 10n * 10n ** 18n,
+    });
+
+    const walletClient = {
+      account: { address: taker, type: 'json-rpc' as const },
+      chain: undefined,
+      writeContract: async () => txHash,
+    } as unknown as WalletClient;
+
+    const makePublicClient = (
+      receipts: Array<{ status: 'success' | 'reverted'; blockNumber: bigint; logs: unknown[] }>,
+      allowance = 0n,
+    ): PublicClient => {
+      let idx = 0;
+      return {
+        readContract: async () => allowance,
+        waitForTransactionReceipt: async () => receipts[Math.min(idx++, receipts.length - 1)],
+      } as unknown as PublicClient;
+    };
+
+    // 1. depositNativeToVault, depositErc20ToVault (approve & deposit), withdrawToStealth revert checks
+    await expect(
+      depositNativeToVault(
+        walletClient,
+        makePublicClient([{ status: 'reverted', blockNumber: 1n, logs: [] }]),
+        deskAddress,
+        10n ** 18n,
+      ),
+    ).rejects.toThrow(/revert/i);
+
+    await expect(
+      depositErc20ToVault(
+        walletClient,
+        makePublicClient([{ status: 'reverted', blockNumber: 1n, logs: [] }], 0n),
+        deskAddress,
+        TOKENS.fUSD.address,
+        1_000_000n,
+      ),
+    ).rejects.toThrow(/approve.*revert/i);
+
+    await expect(
+      depositErc20ToVault(
+        walletClient,
+        makePublicClient(
+          [
+            { status: 'success', blockNumber: 1n, logs: [] },
+            { status: 'reverted', blockNumber: 2n, logs: [] },
+          ],
+          0n,
+        ),
+        deskAddress,
+        TOKENS.fUSD.address,
+        1_000_000n,
+      ),
+    ).rejects.toThrow(/deposit.*revert/i);
+
+    await expect(
+      withdrawToStealth(
+        walletClient,
+        makePublicClient([{ status: 'reverted', blockNumber: 1n, logs: [] }]),
+        deskAddress,
+        TOKENS.fUSD.address,
+        1_000_000n,
+        taker,
+      ),
+    ).rejects.toThrow(/revert/i);
+
+    // 2. executeFillQuote rejects reverted receipt, missing QuoteFilled log, or unrelated emitter
+    await expect(
+      executeFillQuote(
+        walletClient,
+        makePublicClient([{ status: 'reverted', blockNumber: 10n, logs: [] }]),
+        deskAddress,
+        verifiedQuote,
+        auditBundleHash,
+      ),
+    ).rejects.toThrow(/revert/i);
+
+    await expect(
+      executeFillQuote(
+        walletClient,
+        makePublicClient([{ status: 'success', blockNumber: 10n, logs: [] }]),
+        deskAddress,
+        verifiedQuote,
+        auditBundleHash,
+      ),
+    ).rejects.toThrow(/QuoteFilled/i);
+
+    const fillTopics = encodeEventTopics({
+      abi: QORE_DARK_DESK_ABI,
+      eventName: 'QuoteFilled',
+      args: { tradeId, rfqId: verifiedQuote.quote.rfqId, roomId: verifiedQuote.quote.roomId },
+    });
+    const fillData = encodeAbiParameters(
+      [
+        { type: 'address', name: 'maker' },
+        { type: 'address', name: 'taker' },
+        { type: 'bytes32', name: 'auditBundleHash' },
+      ],
+      [maker, taker, auditBundleHash],
+    );
+
+    await expect(
+      executeFillQuote(
+        walletClient,
+        makePublicClient([
+          {
+            status: 'success',
+            blockNumber: 10n,
+            logs: [{ address: unrelatedContract, topics: fillTopics, data: fillData }],
+          },
+        ]),
+        deskAddress,
+        verifiedQuote,
+        auditBundleHash,
+      ),
+    ).rejects.toThrow(/QuoteFilled/i);
+
+    const validFill = await executeFillQuote(
+      walletClient,
+      makePublicClient([
+        {
+          status: 'success',
+          blockNumber: 10n,
+          logs: [{ address: deskAddress, topics: fillTopics, data: fillData }],
+        },
+      ]),
+      deskAddress,
+      verifiedQuote,
+      auditBundleHash,
+    );
+    expect(validFill).toEqual({ txHash, tradeId });
+
+    // 3. executeSlashMakerDefault rejects reverted receipt, missing MakerSlashed log, or unrelated emitter
+    await expect(
+      executeSlashMakerDefault(
+        walletClient,
+        makePublicClient([{ status: 'reverted', blockNumber: 11n, logs: [] }]),
+        deskAddress,
+        verifiedQuote,
+      ),
+    ).rejects.toThrow(/revert/i);
+
+    await expect(
+      executeSlashMakerDefault(
+        walletClient,
+        makePublicClient([{ status: 'success', blockNumber: 11n, logs: [] }]),
+        deskAddress,
+        verifiedQuote,
+      ),
+    ).rejects.toThrow(/MakerSlashed/i);
+
+    const slashTopics = encodeEventTopics({
+      abi: QORE_DARK_DESK_ABI,
+      eventName: 'MakerSlashed',
+      args: { quoteHash: verifiedQuote.quoteHash, maker, taker },
+    });
+    const slashData = encodeAbiParameters(
+      [
+        { type: 'address', name: 'bondToken' },
+        { type: 'uint256', name: 'slashedAmount' },
+        { type: 'uint256', name: 'takerCompensation' },
+        { type: 'uint256', name: 'treasuryShare' },
+      ],
+      [TOKENS.fUSD.address, 1_600_000_000n, 800_000_000n, 800_000_000n],
+    );
+
+    await expect(
+      executeSlashMakerDefault(
+        walletClient,
+        makePublicClient([
+          {
+            status: 'success',
+            blockNumber: 11n,
+            logs: [{ address: unrelatedContract, topics: slashTopics, data: slashData }],
+          },
+        ]),
+        deskAddress,
+        verifiedQuote,
+      ),
+    ).rejects.toThrow(/MakerSlashed/i);
+
+    const validSlash = await executeSlashMakerDefault(
+      walletClient,
+      makePublicClient([
+        {
+          status: 'success',
+          blockNumber: 11n,
+          logs: [{ address: deskAddress, topics: slashTopics, data: slashData }],
+        },
+      ]),
+      deskAddress,
+      verifiedQuote,
+    );
+    expect(validSlash.slashedAmount).toBe(1_600_000_000n);
+    expect(validSlash.takerCompensation).toBe(800_000_000n);
+    expect(validSlash.treasuryShare).toBe(800_000_000n);
+  });
+
+  it('validateDemoSettlement, validateDemoNettedSettlement, and pruneConsumedMakerQuotes enforce TTL expiry, consumedQuotes parity, and clean restock pruning', () => {
+    const balances = buildDemoSeededVaultBalances();
+    const makerA: Address = '0x1111111111111111111111111111111111111111';
+    const makerB: Address = '0x3333333333333333333333333333333333333333';
+    const taker: Address = '0x2222222222222222222222222222222222222222';
+    const nowSec = 1_800_000_000n;
+
+    const v1 = makeStubVerifiedQuote({
+      maker: makerA,
+      makerToken: TOKENS.fUSD.address,
+      takerToken: TOKENS.fETH.address,
+      makerAmount: 32_000n * 10n ** 6n,
+      takerAmount: 10n * 10n ** 18n,
+      deadline: nowSec + 120n,
+      nonce: 1n,
+      inventoryGroupId: 101n,
+    });
+    const v2 = makeStubVerifiedQuote({
+      maker: makerA,
+      makerToken: TOKENS.fETH.address,
+      takerToken: TOKENS.fUSD.address,
+      makerAmount: 6n * 10n ** 18n,
+      takerAmount: 19_100n * 10n ** 6n,
+      deadline: nowSec + 120n,
+      nonce: 2n,
+      inventoryGroupId: 102n,
+    });
+
+    // 1. Expired quote rejected by validateDemoSettlement
+    expect(() =>
+      validateDemoSettlement(
+        v1.quote,
+        v1.quoteHash,
+        balances,
+        new Set(),
+        v1.quote.deadline,
+      ),
+    ).toThrow(/expired/i);
+
+    const calc = computeNetDeltas([v1.quote, v2.quote], taker, makerA);
+    const validBatch: NettedEpochBatch = {
+      batchId: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      roomId: 0n,
+      roomEpoch: 0n,
+      partyA: taker,
+      partyB: makerA,
+      deadline: nowSec + 100n,
+      nonce: 55n,
+      fillCount: 2,
+      auditBundleHash: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      deltas: calc.deltas,
+      consumedQuotes: [
+        { maker: v1.quote.maker, nonce: v1.quote.nonce, inventoryGroupId: v1.quote.inventoryGroupId },
+        { maker: v2.quote.maker, nonce: v2.quote.nonce, inventoryGroupId: v2.quote.inventoryGroupId },
+      ],
+    };
+
+    const queued = [
+      { quote: v1.quote, quoteHash: v1.quoteHash },
+      { quote: v2.quote, quoteHash: v2.quoteHash },
+    ];
+
+    // 2. Valid unexpired batch passes
+    expect(() =>
+      validateDemoNettedSettlement(validBatch, balances, queued, new Set(), nowSec),
+    ).not.toThrow();
+
+    // 3. Expired batch deadline rejects
+    expect(() =>
+      validateDemoNettedSettlement(validBatch, balances, queued, new Set(), validBatch.deadline),
+    ).toThrow(/expired/i);
+
+    // 4. Expired queued quote rejects
+    expect(() =>
+      validateDemoNettedSettlement(
+        { ...validBatch, deadline: v1.quote.deadline + 10n },
+        balances,
+        [{ quote: { ...v1.quote, deadline: nowSec }, quoteHash: v1.quoteHash }, queued[1]],
+        new Set(),
+        nowSec,
+      ),
+    ).toThrow(/expired/i);
+
+    // 5. Altered consumedQuotes rejects
+    expect(() =>
+      validateDemoNettedSettlement(
+        {
+          ...validBatch,
+          consumedQuotes: [
+            { ...validBatch.consumedQuotes[0], nonce: 999n },
+            validBatch.consumedQuotes[1],
+          ],
+        },
+        balances,
+        queued,
+        new Set(),
+        nowSec,
+      ),
+    ).toThrow(/consumedQuotes/i);
+
+    // 6. pruneConsumedMakerQuotes removes only consumed quotes for target maker & clears selectedQuoteId if pruned
+    const vOtherMaker = makeStubVerifiedQuote({
+      maker: makerB,
+      makerAmount: 31_900n * 10n ** 6n,
+      takerAmount: 10n * 10n ** 18n,
+      nonce: 3n,
+      inventoryGroupId: 103n,
+    });
+    const list: DecryptedDeskQuote[] = [
+      { id: 'v1', deskName: 'Vanguard RWA Desk', verified: v1, envelope: {} as never, receivedAtMs: 1 },
+      { id: 'v2', deskName: 'Vanguard RWA Desk', verified: v2, envelope: {} as never, receivedAtMs: 2 },
+      { id: 'b1', deskName: 'Bastion Block Desk', verified: vOtherMaker, envelope: {} as never, receivedAtMs: 3 },
+    ];
+    const consumed = new Set<string>([v1.quoteHash.toLowerCase()]);
+    const pruned = pruneConsumedMakerQuotes(list, makerA, consumed, 'v1');
+    expect(pruned.quotes.map((q) => q.id)).toEqual(['v2', 'b1']);
+    expect(pruned.selectedQuoteId).toBeNull();
+
+    const prunedKeepSel = pruneConsumedMakerQuotes(list, makerA, consumed, 'b1');
+    expect(prunedKeepSel.selectedQuoteId).toBe('b1');
   });
 });

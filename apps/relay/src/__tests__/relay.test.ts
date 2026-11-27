@@ -1084,6 +1084,18 @@ describe('QoreDark Blind Relay + Autonomous Maker Desks', () => {
         fillCount: 2,
         auditBundleHash,
         deltas: calc.deltas,
+        consumedQuotes: [
+          {
+            maker: v1.quote.maker,
+            nonce: v1.quote.nonce,
+            inventoryGroupId: v1.quote.inventoryGroupId,
+          },
+          {
+            maker: v2.quote.maker,
+            nonce: v2.quote.nonce,
+            inventoryGroupId: v2.quote.inventoryGroupId,
+          },
+        ],
       };
 
       const quotesRecords = [
