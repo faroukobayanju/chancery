@@ -61,6 +61,26 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         uint8 releasedCount;
     }
 
+    struct NetDelta {
+        address token;
+        address from;
+        address to;
+        uint256 amount;
+    }
+
+    struct NettedEpochBatch {
+        bytes32 batchId;
+        uint256 roomId;
+        uint64 roomEpoch;
+        address partyA;
+        address partyB;
+        uint64 deadline;
+        uint64 nonce;
+        uint32 fillCount;
+        bytes32 auditBundleHash;
+        NetDelta[] deltas;
+    }
+
     address public constant NATIVE_TOKEN = address(0);
     uint64 public constant MAX_QUOTE_TTL = 300;
     uint64 public constant BOND_WITHDRAW_COOLDOWN = 360;
@@ -70,10 +90,18 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     uint8 public constant MIN_TRANCHES = 2;
     uint8 public constant MAX_TRANCHES = 5;
     uint64 public constant MAX_TRANCHE_BLOCK_INTERVAL = 1000;
+    uint8 public constant MAX_NETTED_DELTAS = 16;
+    uint32 public constant MIN_NETTED_FILLS = 2;
+    uint32 public constant MAX_NETTED_FILLS = 64;
     uint256 private constant BPS_DENOMINATOR = 10_000;
 
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
         "Quote(bytes32 rfqId,uint256 roomId,uint64 roomEpoch,address maker,address taker,address makerToken,uint256 makerAmount,address takerToken,uint256 takerAmount,uint64 deadline,uint64 nonce,uint64 inventoryGroupId)"
+    );
+    bytes32 public constant NET_DELTA_TYPEHASH =
+        keccak256("NetDelta(address token,address from,address to,uint256 amount)");
+    bytes32 public constant NETTED_BATCH_TYPEHASH = keccak256(
+        "NettedEpochBatch(bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,uint64 deadline,uint64 nonce,uint32 fillCount,bytes32 auditBundleHash,bytes32 deltasHash)"
     );
 
     address public immutable pqcVerifyAddr;
@@ -98,6 +126,8 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     mapping(address taker => TakerStats stats) public takerStats;
     mapping(address maker => mapping(address stealthRecipient => bool authorized)) public makerStealthRecipients;
     mapping(bytes32 escrowId => TrancheEscrow escrow) public trancheEscrows;
+    mapping(bytes32 batchId => bool settled) public settledNettedBatches;
+    mapping(address party => mapping(uint64 nonce => bool used)) public usedNettedNonces;
 
     event Deposited(address indexed user, address indexed token, uint256 amount);
     event Withdrawn(address indexed user, address indexed recipient, address indexed token, uint256 amount);
@@ -145,6 +175,15 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         address indexed caller
     );
     event TrancheFallbackCredited(bytes32 indexed escrowId, address indexed recipient, uint256 amount);
+    event NettedEpochSettled(
+        bytes32 indexed batchId,
+        uint256 indexed roomId,
+        address indexed partyA,
+        address partyB,
+        uint32 fillCount,
+        uint8 deltaCount,
+        bytes32 auditBundleHash
+    );
 
     error InvalidPrecompileAddress();
     error FeeTooHigh();
@@ -181,6 +220,12 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     error EscrowNotFound();
     error EscrowAlreadyCompleted();
     error IntervalNotElapsed();
+    error InvalidNettedBatch();
+    error InvalidNettedDelta();
+    error BatchAlreadySettled();
+    error DuplicateNettedToken();
+    error UnauthorizedCaller();
+    error DeadlineTooFar();
 
     constructor(uint16 initialFeeBps, address initialFeeRecipient, address pqcVerifyAddr_, address pqcKeyStatusAddr_)
         Ownable(msg.sender)
@@ -465,6 +510,91 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         return trancheEscrows[escrowId];
     }
 
+    /// @notice Computes the canonical domain-separated digest co-signed by both parties for a netted epoch batch.
+    function nettedBatchHash(NettedEpochBatch calldata batch) public view returns (bytes32) {
+        uint256 len = batch.deltas.length;
+        bytes32[] memory deltaHashes = new bytes32[](len);
+        for (uint256 i = 0; i < len; ++i) {
+            NetDelta calldata d = batch.deltas[i];
+            deltaHashes[i] = keccak256(abi.encode(NET_DELTA_TYPEHASH, d.token, d.from, d.to, d.amount));
+        }
+        bytes32 deltasHash = keccak256(abi.encodePacked(deltaHashes));
+        return keccak256(
+            abi.encode(
+                NETTED_BATCH_TYPEHASH,
+                block.chainid,
+                address(this),
+                batch.batchId,
+                batch.roomId,
+                batch.roomEpoch,
+                batch.partyA,
+                batch.partyB,
+                batch.deadline,
+                batch.nonce,
+                batch.fillCount,
+                batch.auditBundleHash,
+                deltasHash
+            )
+        );
+    }
+
+    /// @notice Atomically clears a bilateral multi-fill epoch using only compressed net token deltas
+    ///         co-signed via ML-DSA-87 by both `partyA` and `partyB`.
+    function settleNettedEpoch(
+        NettedEpochBatch calldata batch,
+        bytes calldata sigA,
+        bytes calldata pubKeyA,
+        bytes calldata sigB,
+        bytes calldata pubKeyB
+    ) external nonReentrant {
+        _validateNettedBatch(batch);
+        _validateRoomAndEligibility(batch.roomId, batch.roomEpoch, batch.partyA, batch.partyB);
+
+        bytes32 bHash = nettedBatchHash(batch);
+        _verifyBoundMlDsa87(batch.partyA, bHash, sigA, pubKeyA);
+        _verifyBoundMlDsa87(batch.partyB, bHash, sigB, pubKeyB);
+
+        uint256 deltaLen = batch.deltas.length;
+        for (uint256 i = 0; i < deltaLen; ++i) {
+            NetDelta calldata d = batch.deltas[i];
+            if (balances[d.from][d.token] < d.amount) revert InsufficientBalance();
+        }
+
+        settledNettedBatches[batch.batchId] = true;
+        usedNettedNonces[batch.partyA][batch.nonce] = true;
+        usedNettedNonces[batch.partyB][batch.nonce] = true;
+        anchoredAudits[batch.batchId] = batch.auditBundleHash;
+
+        uint256 partyAOutgoing = 0;
+        for (uint256 i = 0; i < deltaLen; ++i) {
+            NetDelta calldata d = batch.deltas[i];
+            balances[d.from][d.token] -= d.amount;
+            uint256 fee = protocolFeeBps == 0 ? 0 : _mulBps(d.amount, protocolFeeBps);
+            if (fee > 0) {
+                balances[feeRecipient][d.token] += fee;
+            }
+            balances[d.to][d.token] += (d.amount - fee);
+            if (d.from == batch.partyA) {
+                partyAOutgoing += d.amount;
+            }
+        }
+
+        takerStats[batch.partyA].settledFills += batch.fillCount;
+        takerStats[batch.partyA].settledNotional += partyAOutgoing;
+
+        emit NettedEpochSettled(
+            batch.batchId,
+            batch.roomId,
+            batch.partyA,
+            batch.partyB,
+            batch.fillCount,
+            // casting to 'uint8' is safe because deltaLen <= MAX_NETTED_DELTAS (16)
+            // forge-lint: disable-next-line(unsafe-typecast)
+            uint8(deltaLen),
+            batch.auditBundleHash
+        );
+    }
+
     /// @notice Slashes a Maker's bond when they pull vault liquidity before quote expiry without filling any
     ///         sibling quote in the same `inventoryGroupId`.
     function slashMakerDefault(Quote calldata q, bytes calldata makerSig, bytes calldata makerPubKey)
@@ -640,6 +770,44 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         // forge-lint: disable-next-line(block-timestamp)
         if (q.deadline > block.timestamp + MAX_QUOTE_TTL) revert QuoteTtlExceeded();
         if (usedNonces[q.maker][q.nonce]) revert NonceAlreadyUsed();
+    }
+
+    function _validateNettedBatch(NettedEpochBatch calldata batch) internal view {
+        if (batch.partyA == address(0) || batch.partyB == address(0) || batch.partyA == batch.partyB) {
+            revert InvalidParty();
+        }
+        if (msg.sender != batch.partyA && msg.sender != batch.partyB) revert UnauthorizedCaller();
+
+        uint256 deltaLen = batch.deltas.length;
+        if (
+            batch.batchId == bytes32(0) || batch.fillCount < MIN_NETTED_FILLS || batch.fillCount > MAX_NETTED_FILLS
+                || deltaLen == 0 || deltaLen > MAX_NETTED_DELTAS
+        ) {
+            revert InvalidNettedBatch();
+        }
+        if (batch.auditBundleHash == bytes32(0)) revert InvalidAuditHash();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > batch.deadline) revert QuoteExpired();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (batch.deadline > block.timestamp + MAX_QUOTE_TTL) revert DeadlineTooFar();
+        if (settledNettedBatches[batch.batchId] || anchoredAudits[batch.batchId] != bytes32(0)) {
+            revert BatchAlreadySettled();
+        }
+        if (usedNettedNonces[batch.partyA][batch.nonce] || usedNettedNonces[batch.partyB][batch.nonce]) {
+            revert NonceAlreadyUsed();
+        }
+
+        for (uint256 i = 0; i < deltaLen; ++i) {
+            NetDelta calldata d = batch.deltas[i];
+            if (d.amount == 0) revert ZeroAmount();
+            if (!((d.from == batch.partyA && d.to == batch.partyB) || (d.from == batch.partyB && d.to == batch.partyA)))
+            {
+                revert InvalidNettedDelta();
+            }
+            for (uint256 j = 0; j < i; ++j) {
+                if (batch.deltas[j].token == d.token) revert DuplicateNettedToken();
+            }
+        }
     }
 
     function _validateRoomAndEligibility(uint256 roomId, uint64 roomEpoch, address maker, address taker) internal view {

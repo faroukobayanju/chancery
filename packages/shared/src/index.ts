@@ -2,11 +2,17 @@ export * from './constants.js';
 export { QORE_DARK_DESK_ABI } from './abi.js';
 export * from './types.js';
 export {
+  NETTED_BATCH_TYPEHASH,
+  NETTED_BATCH_TYPEHASH_SIGNATURE,
+  NET_DELTA_TYPEHASH,
+  NET_DELTA_TYPEHASH_SIGNATURE,
   QUOTE_TYPEHASH,
   QUOTE_TYPEHASH_SIGNATURE,
   computeKemKeyHash,
+  computeNetDeltas,
   computePqcKeyHash,
   computeTradeId,
+  hashNettedBatch,
   hashQuote,
 } from './hashing.js';
 export {
@@ -14,17 +20,25 @@ export {
   deserializeAuditBundle,
   deserializeEnvelope,
   deserializeKemRecipient,
+  deserializeNetDelta,
+  deserializeNettedBatch,
   deserializeQuote,
   deserializeQuoteEnvelope,
   deserializeRfqPayload,
+  sealNettingEnvelope,
   sealRfqEnvelope,
   serializeAuditBundle,
   serializeEnvelope,
   serializeKemRecipient,
+  serializeNetDelta,
+  serializeNettedBatch,
   serializeQuote,
   serializeRfqPayload,
   signAndSealQuote,
+  signNettedBatch,
   unsealAndVerifyQuote,
+  unsealNettingEnvelope,
   unsealRfqEnvelope,
   verifyAndUnsealAuditBundle,
+  verifyNettedBatchSignature,
 } from './crypto.js';

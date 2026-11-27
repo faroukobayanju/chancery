@@ -56,6 +56,32 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "MAX_NETTED_DELTAS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_NETTED_FILLS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_QUOTE_TTL",
     "inputs": [],
     "outputs": [
@@ -95,6 +121,19 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "MIN_NETTED_FILLS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MIN_TRANCHES",
     "inputs": [],
     "outputs": [
@@ -115,6 +154,32 @@ export const QORE_DARK_DESK_ABI = [
         "name": "",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "NETTED_BATCH_TYPEHASH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "NET_DELTA_TYPEHASH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
@@ -569,6 +634,99 @@ export const QORE_DARK_DESK_ABI = [
         "name": "authorized",
         "type": "bool",
         "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "nettedBatchHash",
+    "inputs": [
+      {
+        "name": "batch",
+        "type": "tuple",
+        "internalType": "struct QoreDarkDesk.NettedEpochBatch",
+        "components": [
+          {
+            "name": "batchId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "roomId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "roomEpoch",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "partyA",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "partyB",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "deadline",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "nonce",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "fillCount",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "auditBundleHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "deltas",
+            "type": "tuple[]",
+            "internalType": "struct QoreDarkDesk.NetDelta[]",
+            "components": [
+              {
+                "name": "token",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "from",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "to",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "amount",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
@@ -1073,6 +1231,132 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "settleNettedEpoch",
+    "inputs": [
+      {
+        "name": "batch",
+        "type": "tuple",
+        "internalType": "struct QoreDarkDesk.NettedEpochBatch",
+        "components": [
+          {
+            "name": "batchId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "roomId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "roomEpoch",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "partyA",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "partyB",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "deadline",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "nonce",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "fillCount",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "auditBundleHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "deltas",
+            "type": "tuple[]",
+            "internalType": "struct QoreDarkDesk.NetDelta[]",
+            "components": [
+              {
+                "name": "token",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "from",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "to",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "amount",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "sigA",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "pubKeyA",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "sigB",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "pubKeyB",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "settledNettedBatches",
+    "inputs": [
+      {
+        "name": "batchId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "settled",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "slashMakerDefault",
     "inputs": [
       {
@@ -1262,6 +1546,30 @@ export const QORE_DARK_DESK_ABI = [
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "usedNettedNonces",
+    "inputs": [
+      {
+        "name": "party",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "nonce",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "used",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -1505,6 +1813,55 @@ export const QORE_DARK_DESK_ABI = [
         "type": "bool",
         "indexed": false,
         "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "NettedEpochSettled",
+    "inputs": [
+      {
+        "name": "batchId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "roomId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "partyA",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "partyB",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "fillCount",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      },
+      {
+        "name": "deltaCount",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      },
+      {
+        "name": "auditBundleHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
       }
     ],
     "anonymous": false
@@ -1815,7 +2172,22 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "error",
+    "name": "BatchAlreadySettled",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "CooldownActive",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "DeadlineTooFar",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "DuplicateNettedToken",
     "inputs": []
   },
   {
@@ -1871,6 +2243,16 @@ export const QORE_DARK_DESK_ABI = [
   {
     "type": "error",
     "name": "InvalidAuditHash",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidNettedBatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidNettedDelta",
     "inputs": []
   },
   {
@@ -2014,6 +2396,11 @@ export const QORE_DARK_DESK_ABI = [
   {
     "type": "error",
     "name": "StaleRoomEpoch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "UnauthorizedCaller",
     "inputs": []
   },
   {

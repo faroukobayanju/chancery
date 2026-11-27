@@ -3,20 +3,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, usePublicClient, useWalletClient } from 'wagmi';
-import { getAddress, hexToBytes, type Address, type Hex } from 'viem';
+import { getAddress, hexToBytes, toHex, type Address, type Hex } from 'viem';
+import { pqKeyFromSeed } from '@qorechain/qoresign';
 import {
   CHAIN_CONFIG,
   PROTOCOL_CONSTANTS,
   buildAndSealAuditBundle,
   computeKemKeyHash,
+  computeNetDeltas,
+  computePqcKeyHash,
   computeTradeId,
+  deserializeEnvelope,
   deserializeQuoteEnvelope,
+  hashNettedBatch,
+  sealNettingEnvelope,
   sealRfqEnvelope,
   serializeEnvelope,
+  signNettedBatch,
   unsealAndVerifyQuote,
+  unsealNettingEnvelope,
+  verifyNettedBatchSignature,
   type AuditBundlePayload,
+  type AuditQuoteRecord,
   type KemRecipient,
   type MakerDirectoryEntry,
+  type NettedEpochBatch,
+  type NettingProposalPayload,
   type RelayWsMessage,
   type RfqPayload,
   type SealedEnvelope,
@@ -46,11 +58,13 @@ import {
   buildDemoSeededVaultBalances,
   buildRandomRfqId,
   computeTrancheSchedule,
+  cosignNettedBatchWithSandboxMaker,
   depositErc20ToVault,
   depositNativeToVault,
   executeFillQuote,
   executeOpenTrancheEscrow,
   executeReleaseTranche,
+  executeSettleNettedEpoch,
   executeSlashMakerDefault,
   fetchRelayAuditBundle,
   fetchRelayHealth,
@@ -60,19 +74,24 @@ import {
   getAnchoredAuditHash,
   getSandboxMakerDirectory,
   postRelayAuditBundle,
+  readDeskPqcKeyHash,
   readProtocolFeeBps,
   readRoomInfo,
   readTakerStats,
   readTrancheEscrow,
   readVaultBalances,
+  registerDeskPqcKeyTx,
   sortQuotesByBestPrice,
   triggerDemoRogueWithdraw,
   validateChunkBps,
   validateDeliveredQuote,
+  validateDemoNettedSettlement,
   validateDemoSettlement,
   validateMinBlockInterval,
   withdrawToStealth,
   type DecryptedDeskQuote,
+  type NettedBatchQueueEntry,
+  type NettedBatchReceipt,
   type OnchainRoomInfo,
   type OnchainTakerStats,
   type SettledTradeReceipt,
@@ -83,7 +102,12 @@ import {
 import { VaultPanel } from '../components/VaultPanel';
 import { RfqDesk } from '../components/RfqDesk';
 import { InspectorTabs } from '../components/InspectorTabs';
-import { Cpu, Lock, Radio, RefreshCw, Shield, Sparkles } from 'lucide-react';
+import {
+  NettingDrawer,
+  type MakerNettingCosignState,
+  type StagedNettedBatchState,
+} from '../components/NettingDrawer';
+import { Cpu, GitMerge, Lock, Radio, RefreshCw, Shield, Sparkles } from 'lucide-react';
 
 const QOREX_SIGNER_UNAVAILABLE_MSG =
   'QoreX signer unavailable — switch wallet to QoreChain Diana (Chain 9800) and wait for signer.';
@@ -115,21 +139,54 @@ export default function HomePage() {
         ? demoIdentity.address
         : null;
 
-  // Ephemeral CSPRNG ML-KEM-1024 + X25519 session keys per connected QoreX address
+  // Ephemeral CSPRNG ML-KEM-1024 + X25519 and ML-DSA-87 session keys per connected QoreX address
   const qorexKemCacheRef = useRef<Map<string, SessionKemIdentity>>(new Map());
+  const qorexPqcCacheRef = useRef<
+    Map<
+      string,
+      {
+        publicKey: Uint8Array;
+        secretKey: Uint8Array;
+        publicKeyHex: Hex;
+        pqcKeyHash: Hex;
+      }
+    >
+  >(new Map());
   const [qorexSessionKem, setQorexSessionKem] = useState<SessionKemIdentity | null>(null);
+  const [qorexSessionPqc, setQorexSessionPqc] = useState<{
+    publicKey: Uint8Array;
+    secretKey: Uint8Array;
+    publicKeyHex: Hex;
+    pqcKeyHash: Hex;
+  } | null>(null);
 
   useEffect(() => {
     if (sessionMode === 'qorex' && connectedAddress) {
       const cacheKey = connectedAddress.toLowerCase();
-      let cached = qorexKemCacheRef.current.get(cacheKey);
-      if (!cached) {
-        cached = createRandomSessionKemIdentity(connectedAddress);
-        qorexKemCacheRef.current.set(cacheKey, cached);
+      let cachedKem = qorexKemCacheRef.current.get(cacheKey);
+      if (!cachedKem) {
+        cachedKem = createRandomSessionKemIdentity(connectedAddress);
+        qorexKemCacheRef.current.set(cacheKey, cachedKem);
       }
-      setQorexSessionKem(cached);
+      setQorexSessionKem(cachedKem);
+
+      let cachedPqc = qorexPqcCacheRef.current.get(cacheKey);
+      if (!cachedPqc) {
+        const seed = new Uint8Array(32);
+        globalThis.crypto.getRandomValues(seed);
+        const kp = pqKeyFromSeed(seed);
+        cachedPqc = {
+          publicKey: kp.publicKey,
+          secretKey: kp.secretKey,
+          publicKeyHex: toHex(kp.publicKey),
+          pqcKeyHash: computePqcKeyHash(kp.publicKey),
+        };
+        qorexPqcCacheRef.current.set(cacheKey, cachedPqc);
+      }
+      setQorexSessionPqc(cachedPqc);
     } else {
       setQorexSessionKem(null);
+      setQorexSessionPqc(null);
     }
   }, [sessionMode, connectedAddress]);
 
@@ -143,6 +200,18 @@ export default function HomePage() {
   const takerKemKeys = activeKemIdentity?.kemKeys ?? null;
   const takerKemRecipient = activeKemIdentity?.kemRecipient ?? null;
   const takerKemKeyHash = activeKemIdentity?.kemKeyHash ?? null;
+
+  const activeTakerPqcKeys =
+    sessionMode === 'qorex'
+      ? qorexSessionPqc
+      : sessionMode === 'demo'
+        ? {
+            publicKey: demoIdentity.pqcKeys.publicKey,
+            secretKey: demoIdentity.pqcKeys.secretKey,
+            publicKeyHex: toHex(demoIdentity.pqcKeys.publicKey),
+            pqcKeyHash: demoIdentity.pqcKeyHash,
+          }
+        : null;
 
   // Relay & Maker directory state
   const [relayMode, setRelayMode] = useState<'live' | 'sandbox'>('sandbox');
@@ -201,6 +270,41 @@ export default function HomePage() {
   const [auditBundleHash, setAuditBundleHash] = useState<Hex | null>(null);
   const [onchainAnchoredHash, setOnchainAnchoredHash] = useState<Hex | null>(null);
 
+  // Layer 2: Netted Epoch Batch Clearing state
+  const [nettingQueue, setNettingQueue] = useState<NettedBatchQueueEntry[]>([]);
+  const [isNettingDrawerOpen, setIsNettingDrawerOpen] = useState<boolean>(false);
+  const [stagedNettedBatch, setStagedNettedBatch] = useState<StagedNettedBatchState | null>(null);
+  const [makerCosign, setMakerCosign] = useState<MakerNettingCosignState | null>(null);
+  const [takerDeskPqcKeyBound, setTakerDeskPqcKeyBound] = useState<boolean>(false);
+  const [isBindingTakerPqcKey, setIsBindingTakerPqcKey] = useState<boolean>(false);
+  const [isStagingNettingSample, setIsStagingNettingSample] = useState<boolean>(false);
+  const [isRequestingNettingCosign, setIsRequestingNettingCosign] = useState<boolean>(false);
+  const [isSettlingNetted, setIsSettlingNetted] = useState<boolean>(false);
+  const [nettedError, setNettedError] = useState<string | null>(null);
+  const [lastNettedReceipt, setLastNettedReceipt] = useState<NettedBatchReceipt | null>(null);
+
+  const pendingSampleRfqsRef = useRef<
+    Map<
+      string,
+      {
+        rfq: RfqPayload;
+        targetMakerLower?: string;
+        collected: DecryptedDeskQuote[];
+      }
+    >
+  >(new Map());
+  const pendingCosignResolversRef = useRef<
+    Map<
+      string,
+      {
+        batch: NettedEpochBatch;
+        expectedMakerPqcHash: Hex;
+        resolve: (cosign: MakerNettingCosignState) => void;
+        reject: (err: Error) => void;
+      }
+    >
+  >(new Map());
+
   // Refs for fresh WebSocket handler closures
   const takerKemKeysRef = useRef(takerKemKeys);
   const makersRef = useRef(makers);
@@ -247,31 +351,46 @@ export default function HomePage() {
         setPqcStatus(pqc);
 
         if (deskLive) {
-          const [bals, stats, rm, feeBps] = await Promise.all([
+          const [bals, stats, rm, feeBps, boundHash] = await Promise.all([
             readVaultBalances(publicClient, DEFAULT_DESK_ADDRESS, activeAddress),
             readTakerStats(publicClient, DEFAULT_DESK_ADDRESS, activeAddress),
             readRoomInfo(publicClient, DEFAULT_DESK_ADDRESS, roomId, activeAddress),
             sessionMode === 'qorex'
               ? readProtocolFeeBps(publicClient, DEFAULT_DESK_ADDRESS).catch(() => 0)
               : Promise.resolve(0),
+            readDeskPqcKeyHash(publicClient, DEFAULT_DESK_ADDRESS, activeAddress).catch(
+              () => '0x0000000000000000000000000000000000000000000000000000000000000000' as Hex,
+            ),
           ]);
           setOnchainBalances(bals);
           setOnchainStats(stats);
           setRoomInfo(rm);
           setProtocolFeeBps(Number.isFinite(feeBps) ? feeBps : 0);
+          const sessionPqcHash = activeTakerPqcKeys?.pqcKeyHash.toLowerCase();
+          const deskMatches = Boolean(
+            sessionPqcHash && boundHash.toLowerCase() === sessionPqcHash,
+          );
+          const precompileMatches = Boolean(
+            sessionPqcHash &&
+              pqc.registered &&
+              pqc.pubkeyHash?.toLowerCase() === sessionPqcHash,
+          );
+          setTakerDeskPqcKeyBound(deskMatches || precompileMatches);
         } else {
           setRoomInfo(null);
           setProtocolFeeBps(0);
+          setTakerDeskPqcKeyBound(false);
         }
       } else {
         setPqcStatus(null);
         setRoomInfo(null);
         setProtocolFeeBps(0);
+        setTakerDeskPqcKeyBound(false);
       }
     } finally {
       setIsSyncingChain(false);
     }
-  }, [publicClient, activeAddress, roomId, sessionMode]);
+  }, [publicClient, activeAddress, roomId, sessionMode, activeTakerPqcKeys?.pqcKeyHash]);
 
   useEffect(() => {
     void syncChainState();
@@ -402,7 +521,9 @@ export default function HomePage() {
             const kemKeys = takerKemKeysRef.current;
             if (!kemKeys) return;
             const quoteEnv = deserializeQuoteEnvelope(parsed.envelope);
-            const currentRfq = activeRfqRef.current;
+            const rfqKey = quoteEnv.rfqId.toLowerCase();
+            const sampleSlot = pendingSampleRfqsRef.current.get(rfqKey);
+            const targetRfq = sampleSlot?.rfq ?? activeRfqRef.current;
             const expectedEpoch =
               quoteEnv.roomId === 0n ? undefined : roomEpochRef.current;
             const verified = await unsealAndVerifyQuote(
@@ -414,7 +535,7 @@ export default function HomePage() {
             );
             const validation = validateDeliveredQuote(
               verified,
-              currentRfq,
+              targetRfq,
               makersRef.current,
             );
             if (!validation.valid) {
@@ -428,12 +549,76 @@ export default function HomePage() {
               envelope: quoteEnv,
               receivedAtMs: Date.now(),
             };
+            if (sampleSlot) {
+              sampleSlot.collected.push(entry);
+              return;
+            }
             setRawQuotes((prev) => {
               if (prev.some((p) => p.verified.quoteHash === entry.verified.quoteHash)) {
                 return prev;
               }
               return [...prev, entry];
             });
+            return;
+          }
+
+          if (parsed.type === 'netting:cosign') {
+            const kemKeys = takerKemKeysRef.current;
+            if (!kemKeys) return;
+            const cosignEnv = deserializeEnvelope(parsed.envelope);
+            if (cosignEnv.kind !== 'netting-cosign') return;
+            const expectedEpoch =
+              cosignEnv.roomId === 0n ? undefined : roomEpochRef.current;
+            const unsealed = await unsealNettingEnvelope(cosignEnv, kemKeys, expectedEpoch);
+            if (unsealed.kind !== 'netting-cosign') return;
+
+            const batchKey = unsealed.batchId.toLowerCase();
+            const pending = pendingCosignResolversRef.current.get(batchKey);
+            if (!pending) return;
+
+            try {
+              const expectedHash = hashNettedBatch(
+                CHAIN_CONFIG.evmChainId,
+                DEFAULT_DESK_ADDRESS,
+                pending.batch,
+              );
+              if (unsealed.batchHash.toLowerCase() !== expectedHash.toLowerCase()) {
+                throw new Error('Maker co-signature batchHash mismatch');
+              }
+              if (
+                getAddress(unsealed.partyB).toLowerCase() !==
+                getAddress(pending.batch.partyB).toLowerCase()
+              ) {
+                throw new Error('Maker co-signature partyB mismatch');
+              }
+              if (
+                computePqcKeyHash(unsealed.makerPublicKeyHex).toLowerCase() !==
+                pending.expectedMakerPqcHash.toLowerCase()
+              ) {
+                throw new Error('Maker co-signature ML-DSA-87 key hash mismatch');
+              }
+              const sigOk = verifyNettedBatchSignature(
+                pending.batch,
+                CHAIN_CONFIG.evmChainId,
+                DEFAULT_DESK_ADDRESS,
+                unsealed.makerSignatureHex,
+                unsealed.makerPublicKeyHex,
+              );
+              if (!sigOk) {
+                throw new Error('Maker ML-DSA-87 co-signature failed verification');
+              }
+              pendingCosignResolversRef.current.delete(batchKey);
+              pending.resolve({
+                signatureHex: unsealed.makerSignatureHex,
+                publicKeyHex: unsealed.makerPublicKeyHex,
+                pqcKeyHash: computePqcKeyHash(unsealed.makerPublicKeyHex),
+                batchHash: unsealed.batchHash,
+                verified: true,
+              });
+            } catch (err) {
+              pendingCosignResolversRef.current.delete(batchKey);
+              pending.reject(err instanceof Error ? err : new Error(String(err)));
+            }
           }
         } catch (err) {
           setDeskError(err instanceof Error ? err.message : String(err));
@@ -725,11 +910,15 @@ export default function HomePage() {
     anchoredHash: Hex;
     txHash?: Hex;
     settleMode: 'onchain' | 'sandbox';
-    settlementMode: 'instant' | 'tranche';
+    settlementMode: 'instant' | 'tranche' | 'netted';
+    extraConsumedHashes?: Hex[];
   }) => {
     setConsumedQuoteHashes((prev) => {
       const next = new Set(prev);
       next.add(params.winner.verified.quoteHash.toLowerCase());
+      for (const h of params.extraConsumedHashes ?? []) {
+        next.add(h.toLowerCase());
+      }
       return next;
     });
 
@@ -1331,6 +1520,657 @@ export default function HomePage() {
     return null;
   };
 
+  // Layer 2: Bilateral Netted Epoch Batch Clearing Handlers
+  const targetNettingMakerAddress =
+    nettingQueue[0]?.quoteEntry.verified.quote.maker ?? null;
+  const targetNettingDeskName =
+    nettingQueue[0]?.quoteEntry.deskName ?? null;
+
+  const nettingCalculation = useMemo(() => {
+    if (!activeAddress || nettingQueue.length < 2 || !targetNettingMakerAddress) {
+      return null;
+    }
+    try {
+      return computeNetDeltas(
+        nettingQueue.map((item) => item.quoteEntry.verified.quote),
+        activeAddress,
+        targetNettingMakerAddress,
+      );
+    } catch {
+      return null;
+    }
+  }, [activeAddress, nettingQueue, targetNettingMakerAddress]);
+
+  const invalidateNettedSigningState = () => {
+    setStagedNettedBatch(null);
+    setMakerCosign(null);
+    setNettedError(null);
+  };
+
+  const handleQueueQuoteForNetting = (quoteEntry: DecryptedDeskQuote) => {
+    if (!activeRfq) return;
+    const qHashLower = quoteEntry.verified.quoteHash.toLowerCase();
+    if (consumedQuoteHashes.has(qHashLower)) {
+      setDeskError('Cannot queue an already consumed quote for netting.');
+      return;
+    }
+    if (
+      nettingQueue.some(
+        (item) => item.quoteEntry.verified.quoteHash.toLowerCase() === qHashLower,
+      )
+    ) {
+      return;
+    }
+    const firstQ = nettingQueue[0]?.quoteEntry.verified.quote;
+    const nextQ = quoteEntry.verified.quote;
+    if (
+      firstQ &&
+      (firstQ.maker.toLowerCase() !== nextQ.maker.toLowerCase() ||
+        firstQ.roomId !== nextQ.roomId ||
+        firstQ.roomEpoch !== nextQ.roomEpoch)
+    ) {
+      setDeskError(
+        `Netting batch is locked to ${nettingQueue[0].quoteEntry.deskName} (Room #${firstQ.roomId.toString()}) — clear batch to switch Maker.`,
+      );
+      return;
+    }
+
+    const allQuotesFromRound: AuditQuoteRecord[] = rankedQuotes.map((entry) => ({
+      quote: entry.verified.quote,
+      quoteHash: entry.verified.quoteHash,
+      makerSignatureHex: entry.verified.makerSignatureHex,
+      makerPublicKeyHex: entry.verified.makerPublicKeyHex,
+      selected: entry.verified.quoteHash.toLowerCase() === qHashLower,
+    }));
+
+    setNettingQueue((prev) => [
+      ...prev,
+      {
+        id: qHashLower,
+        quoteEntry,
+        rfq: activeRfq,
+        allQuotesFromRound,
+      },
+    ]);
+    invalidateNettedSigningState();
+  };
+
+  const handleRemoveQueuedQuote = (id: string) => {
+    setNettingQueue((prev) => prev.filter((item) => item.id !== id));
+    invalidateNettedSigningState();
+  };
+
+  const handleClearNettingQueue = () => {
+    setNettingQueue([]);
+    invalidateNettedSigningState();
+  };
+
+  const handleStageOffsettingSample = async () => {
+    if (!activeAddress || !takerKemRecipient || !takerKemKeys) return;
+    setNettedError(null);
+    setDeskError(null);
+    setIsStagingNettingSample(true);
+
+    try {
+      const fEth = getTokenBySymbol('fETH');
+      const fUsd = getTokenBySymbol('fUSD');
+      const sampleLegs: readonly {
+        takerToken: Address;
+        makerToken: Address;
+        takerAmount: bigint;
+      }[] = [
+        { takerToken: fEth.address, makerToken: fUsd.address, takerAmount: 10n * 10n ** 18n },
+        { takerToken: fUsd.address, makerToken: fEth.address, takerAmount: 19_200n * 10n ** 6n },
+        { takerToken: fEth.address, makerToken: fUsd.address, takerAmount: 2n * 10n ** 18n },
+      ];
+
+      const existingMakerLower = nettingQueue[0]?.quoteEntry.verified.quote.maker.toLowerCase();
+      const preferredAtlas = makers.find((m) =>
+        m.deskName.toLowerCase().includes('atlas'),
+      );
+      const selectedMakerPool = makers.filter((m) =>
+        selectedMakerAddresses.includes(m.makerAddress.toLowerCase()),
+      );
+      const targetMakerEntry =
+        (existingMakerLower
+          ? makers.find((m) => m.makerAddress.toLowerCase() === existingMakerLower)
+          : undefined) ??
+        preferredAtlas ??
+        selectedMakerPool[0] ??
+        makers[0];
+      if (!targetMakerEntry) {
+        throw new Error('No Maker desk available to stage offsetting sample fills.');
+      }
+
+      const targetRecipient: KemRecipient = {
+        mlkemPublicKey: hexToBytes(targetMakerEntry.kemRecipient.mlkemPublicKeyHex),
+        x25519PublicKey: targetMakerEntry.kemRecipient.x25519PublicKeyHex
+          ? hexToBytes(targetMakerEntry.kemRecipient.x25519PublicKeyHex)
+          : undefined,
+      };
+      const targetMakerLower = targetMakerEntry.makerAddress.toLowerCase();
+
+      const stagedEntries: NettedBatchQueueEntry[] = [];
+      const newWireEvents: WiretapFeedEvent[] = [];
+
+      for (const leg of sampleLegs) {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const rfq: RfqPayload = {
+          rfqId: buildRandomRfqId(),
+          roomId,
+          roomEpoch: effectiveRoomEpoch,
+          taker: activeAddress,
+          takerToken: leg.takerToken,
+          takerAmount: leg.takerAmount,
+          makerToken: leg.makerToken,
+          deadline: BigInt(nowSec + PROTOCOL_CONSTANTS.maxQuoteTtlSeconds),
+          takerKemRecipient,
+          createdAt: nowSec,
+        };
+
+        const rfqEnvelope = await sealRfqEnvelope(
+          rfq,
+          [targetRecipient],
+          roomId !== 0n ? auditorIdentity.kemRecipient : undefined,
+        );
+
+        let matchedQuote: DecryptedDeskQuote | undefined;
+        let roundRecords: AuditQuoteRecord[] = [];
+
+        if (relayMode === 'live' && wsRef.current?.readyState === WebSocket.OPEN) {
+          const rfqKey = rfq.rfqId.toLowerCase();
+          pendingSampleRfqsRef.current.set(rfqKey, {
+            rfq,
+            targetMakerLower,
+            collected: [],
+          });
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'rfq:broadcast',
+              envelope: serializeEnvelope(rfqEnvelope),
+            }),
+          );
+          const deadlineWait = Date.now() + 3000;
+          while (Date.now() < deadlineWait) {
+            const slot = pendingSampleRfqsRef.current.get(rfqKey);
+            const found = slot?.collected.find(
+              (c) => c.verified.quote.maker.toLowerCase() === targetMakerLower,
+            );
+            if (found) {
+              matchedQuote = found;
+              roundRecords = slot!.collected.map((c) => ({
+                quote: c.verified.quote,
+                quoteHash: c.verified.quoteHash,
+                makerSignatureHex: c.verified.makerSignatureHex,
+                makerPublicKeyHex: c.verified.makerPublicKeyHex,
+                selected: c.verified.quoteHash === found.verified.quoteHash,
+              }));
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          pendingSampleRfqsRef.current.delete(rfqKey);
+        } else {
+          newWireEvents.push({
+            type: 'wiretap:event',
+            channel: 'rfq',
+            envelope: serializeEnvelope(rfqEnvelope),
+            observedAt: Date.now(),
+          });
+          const { envelopes, deskNamesByMaker } = await generateSandboxQuotesForRfq(
+            rfqEnvelope,
+            {
+              chainId: CHAIN_CONFIG.evmChainId,
+              deskAddress: DEFAULT_DESK_ADDRESS,
+              auditorKemRecipient: auditorIdentity.kemRecipient,
+              vanguardRoguePulled: vanguardPulled,
+            },
+          );
+          const decrypted: DecryptedDeskQuote[] = [];
+          for (const env of envelopes) {
+            newWireEvents.push({
+              type: 'wiretap:event',
+              channel: 'quote',
+              envelope: serializeEnvelope(env),
+              observedAt: Date.now(),
+            });
+            const verified = await unsealAndVerifyQuote(
+              env,
+              takerKemKeys,
+              CHAIN_CONFIG.evmChainId,
+              DEFAULT_DESK_ADDRESS,
+              roomId === 0n ? undefined : effectiveRoomEpoch,
+            );
+            decrypted.push({
+              id: `${verified.quote.maker.toLowerCase()}-${verified.quote.nonce.toString()}`,
+              deskName: deskNamesByMaker[verified.quote.maker.toLowerCase()] ?? targetMakerEntry.deskName,
+              verified,
+              envelope: env,
+              receivedAtMs: Date.now(),
+            });
+          }
+          matchedQuote = decrypted.find(
+            (d) => d.verified.quote.maker.toLowerCase() === targetMakerLower,
+          );
+          if (matchedQuote) {
+            roundRecords = decrypted.map((c) => ({
+              quote: c.verified.quote,
+              quoteHash: c.verified.quoteHash,
+              makerSignatureHex: c.verified.makerSignatureHex,
+              makerPublicKeyHex: c.verified.makerPublicKeyHex,
+              selected: c.verified.quoteHash === matchedQuote!.verified.quoteHash,
+            }));
+          }
+        }
+
+        if (!matchedQuote) {
+          throw new Error(
+            `Maker ${targetMakerEntry.deskName} did not return a quote for offsetting sample leg.`,
+          );
+        }
+
+        stagedEntries.push({
+          id: matchedQuote.verified.quoteHash.toLowerCase(),
+          quoteEntry: matchedQuote,
+          rfq,
+          allQuotesFromRound: roundRecords,
+        });
+      }
+
+      if (newWireEvents.length > 0) {
+        setWiretapEvents((prev) => [...prev.slice(-70), ...newWireEvents]);
+      }
+      setNettingQueue((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const additions = stagedEntries.filter((e) => !seen.has(e.id));
+        return [...prev, ...additions];
+      });
+      invalidateNettedSigningState();
+      setIsNettingDrawerOpen(true);
+    } catch (err) {
+      setNettedError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsStagingNettingSample(false);
+    }
+  };
+
+  const handleBindTakerDeskPqcKey = async () => {
+    if (!activeTakerPqcKeys || !walletClient || !hasLiveDesk) {
+      setNettedError(QOREX_SIGNER_UNAVAILABLE_MSG);
+      return;
+    }
+    setNettedError(null);
+    setIsBindingTakerPqcKey(true);
+    try {
+      await registerDeskPqcKeyTx(
+        walletClient,
+        publicClient,
+        DEFAULT_DESK_ADDRESS,
+        activeTakerPqcKeys.publicKeyHex,
+      );
+      await syncChainState();
+    } catch (err) {
+      setNettedError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBindingTakerPqcKey(false);
+    }
+  };
+
+  const handleRequestMakerCosign = async () => {
+    if (!activeAddress || !takerKemRecipient || !takerKemKeys || nettingQueue.length < 2) {
+      return;
+    }
+    setNettedError(null);
+    setIsRequestingNettingCosign(true);
+
+    try {
+      const partyA = getAddress(activeAddress);
+      const partyB = getAddress(nettingQueue[0].quoteEntry.verified.quote.maker);
+      const batchRoomId = nettingQueue[0].quoteEntry.verified.quote.roomId;
+      const batchRoomEpoch = nettingQueue[0].quoteEntry.verified.quote.roomEpoch;
+      const calc = computeNetDeltas(
+        nettingQueue.map((item) => item.quoteEntry.verified.quote),
+        partyA,
+        partyB,
+      );
+      if (calc.deltas.length === 0) {
+        throw new Error(
+          'All queued flows net to 0 delta — at least 1 non-zero NetDelta is required on-chain.',
+        );
+      }
+
+      const nowSec = BigInt(Math.floor(Date.now() / 1000));
+      let minQuoteDeadline = nettingQueue[0].quoteEntry.verified.quote.deadline;
+      for (const item of nettingQueue) {
+        if (item.quoteEntry.verified.quote.deadline < minQuoteDeadline) {
+          minQuoteDeadline = item.quoteEntry.verified.quote.deadline;
+        }
+      }
+      if (minQuoteDeadline <= nowSec) {
+        throw new Error('One or more queued quotes have already expired.');
+      }
+
+      const maxBatchDeadline = nowSec + BigInt(PROTOCOL_CONSTANTS.maxQuoteTtlSeconds - 10);
+      const deadline = minQuoteDeadline <= maxBatchDeadline ? minQuoteDeadline : maxBatchDeadline;
+      const batchId = buildRandomRfqId();
+      const nonce = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 999));
+
+      // Combine all itemized fills + competing quotes into one Auditor Best-Execution Bundle
+      const seenAuditQuotes = new Map<string, AuditQuoteRecord>();
+      for (const entry of nettingQueue) {
+        for (const rec of entry.allQuotesFromRound) {
+          const k = rec.quoteHash.toLowerCase();
+          const prev = seenAuditQuotes.get(k);
+          seenAuditQuotes.set(k, {
+            ...rec,
+            selected: Boolean(prev?.selected || rec.selected),
+          });
+        }
+        const q = entry.quoteEntry.verified;
+        seenAuditQuotes.set(q.quoteHash.toLowerCase(), {
+          quote: q.quote,
+          quoteHash: q.quoteHash,
+          makerSignatureHex: q.makerSignatureHex,
+          makerPublicKeyHex: q.makerPublicKeyHex,
+          selected: true,
+        });
+      }
+
+      const provisionalBatch: NettedEpochBatch = {
+        batchId,
+        roomId: batchRoomId,
+        roomEpoch: batchRoomEpoch,
+        partyA,
+        partyB,
+        deadline,
+        nonce,
+        fillCount: nettingQueue.length,
+        auditBundleHash: `0x${'00'.repeat(32)}`,
+        deltas: calc.deltas,
+      };
+
+      const auditBundlePayload: AuditBundlePayload = {
+        version: 1,
+        rfq: nettingQueue[0].rfq,
+        allQuotes: Array.from(seenAuditQuotes.values()),
+        winningQuoteHash: nettingQueue[0].quoteEntry.verified.quoteHash,
+        settlementMode: 'netted',
+        tradeId: batchId,
+        createdAt: Number(nowSec),
+      };
+
+      const { envelope: sealedAudit, bundleHash: auditBundleHash } =
+        await buildAndSealAuditBundle(auditBundlePayload, auditorIdentity.kemRecipient);
+
+      const batch: NettedEpochBatch = {
+        ...provisionalBatch,
+        auditBundleHash,
+      };
+      const batchHash = hashNettedBatch(
+        CHAIN_CONFIG.evmChainId,
+        DEFAULT_DESK_ADDRESS,
+        batch,
+      );
+
+      const proposal: NettingProposalPayload = {
+        version: 1,
+        kind: 'netting-propose',
+        batch,
+        quotes: nettingQueue.map((item) => ({
+          quote: item.quoteEntry.verified.quote,
+          quoteHash: item.quoteEntry.verified.quoteHash,
+          makerSignatureHex: item.quoteEntry.verified.makerSignatureHex,
+          makerPublicKeyHex: item.quoteEntry.verified.makerPublicKeyHex,
+          selected: true,
+        })),
+        takerKemRecipient,
+        createdAt: Number(nowSec),
+      };
+
+      const makerDirEntry = makers.find(
+        (m) => m.makerAddress.toLowerCase() === partyB.toLowerCase(),
+      );
+      if (!makerDirEntry) {
+        throw new Error(`Maker directory entry not found for ${partyB}`);
+      }
+
+      let verifiedCosign: MakerNettingCosignState;
+
+      if (relayMode === 'live' && wsRef.current?.readyState === WebSocket.OPEN) {
+        const makerKemRecipient: KemRecipient = {
+          mlkemPublicKey: hexToBytes(makerDirEntry.kemRecipient.mlkemPublicKeyHex),
+          x25519PublicKey: makerDirEntry.kemRecipient.x25519PublicKeyHex
+            ? hexToBytes(makerDirEntry.kemRecipient.x25519PublicKeyHex)
+            : undefined,
+        };
+        const propEnv = await sealNettingEnvelope(
+          proposal,
+          [makerKemRecipient],
+          batchRoomId !== 0n ? auditorIdentity.kemRecipient : undefined,
+        );
+
+        const batchKey = batchId.toLowerCase();
+        const cosignPromise = new Promise<MakerNettingCosignState>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            pendingCosignResolversRef.current.delete(batchKey);
+            reject(new Error('Timed out waiting for Maker ML-DSA-87 co-signature over relay'));
+          }, 10_000);
+          pendingCosignResolversRef.current.set(batchKey, {
+            batch,
+            expectedMakerPqcHash: makerDirEntry.pqcKeyHash,
+            resolve: (c) => {
+              clearTimeout(timer);
+              resolve(c);
+            },
+            reject: (err) => {
+              clearTimeout(timer);
+              reject(err);
+            },
+          });
+        });
+
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'netting:propose',
+            envelope: serializeEnvelope(propEnv),
+          }),
+        );
+        verifiedCosign = await cosignPromise;
+      } else {
+        const sandboxRes = await cosignNettedBatchWithSandboxMaker(
+          proposal,
+          takerKemKeys,
+          CHAIN_CONFIG.evmChainId,
+          DEFAULT_DESK_ADDRESS,
+          auditorIdentity.kemRecipient,
+        );
+
+        setWiretapEvents((prev) => [
+          ...prev.slice(-76),
+          {
+            type: 'wiretap:event',
+            channel: 'netting-propose',
+            envelope: serializeEnvelope(sandboxRes.proposalEnvelope),
+            observedAt: Date.now(),
+          },
+          {
+            type: 'wiretap:event',
+            channel: 'netting-cosign',
+            envelope: serializeEnvelope(sandboxRes.cosignEnvelope),
+            observedAt: Date.now(),
+          },
+        ]);
+
+        if (
+          computePqcKeyHash(sandboxRes.cosign.makerPublicKeyHex).toLowerCase() !==
+          makerDirEntry.pqcKeyHash.toLowerCase()
+        ) {
+          throw new Error('Sandbox Maker co-signature key hash mismatch');
+        }
+
+        verifiedCosign = {
+          signatureHex: sandboxRes.cosign.makerSignatureHex,
+          publicKeyHex: sandboxRes.cosign.makerPublicKeyHex,
+          pqcKeyHash: computePqcKeyHash(sandboxRes.cosign.makerPublicKeyHex),
+          batchHash: sandboxRes.cosign.batchHash,
+          verified: true,
+        };
+      }
+
+      setStagedNettedBatch({
+        batch,
+        batchHash,
+        calculation: calc,
+        auditBundleHash,
+        sealedAudit,
+      });
+      setMakerCosign(verifiedCosign);
+    } catch (err) {
+      setNettedError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsRequestingNettingCosign(false);
+    }
+  };
+
+  const handleExecuteNettedSettlement = async () => {
+    if (!stagedNettedBatch || !makerCosign?.verified || !activeTakerPqcKeys) return;
+    setNettedError(null);
+    setIsSettlingNetted(true);
+
+    try {
+      const { batch, batchHash, auditBundleHash: bundleHash, sealedAudit } = stagedNettedBatch;
+      const queuedHashes = nettingQueue.map((item) => item.quoteEntry.verified.quoteHash);
+
+      const sigBValid = verifyNettedBatchSignature(
+        batch,
+        CHAIN_CONFIG.evmChainId,
+        DEFAULT_DESK_ADDRESS,
+        makerCosign.signatureHex,
+        makerCosign.publicKeyHex,
+      );
+      if (!sigBValid) {
+        throw new Error('Maker ML-DSA-87 co-signature failed verification');
+      }
+
+      const takerSig = signNettedBatch(
+        batch,
+        CHAIN_CONFIG.evmChainId,
+        DEFAULT_DESK_ADDRESS,
+        activeTakerPqcKeys.secretKey,
+        activeTakerPqcKeys.publicKey,
+      );
+      const sigAValid = verifyNettedBatchSignature(
+        batch,
+        CHAIN_CONFIG.evmChainId,
+        DEFAULT_DESK_ADDRESS,
+        takerSig.signatureHex,
+        takerSig.publicKeyHex,
+      );
+      if (!sigAValid) {
+        throw new Error('Taker ML-DSA-87 signature failed verification');
+      }
+
+      const isLiveExecution = sessionMode === 'qorex' && hasLiveDesk;
+      if (isLiveExecution && !walletClient) {
+        throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+      }
+
+      let txHash: Hex | undefined;
+      let anchoredHash: Hex = bundleHash;
+      let settleMode: 'onchain' | 'sandbox' = 'sandbox';
+
+      if (isLiveExecution) {
+        if (!walletClient) throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+        const res = await executeSettleNettedEpoch(
+          walletClient,
+          publicClient,
+          DEFAULT_DESK_ADDRESS,
+          batch,
+          takerSig.signatureHex,
+          takerSig.publicKeyHex,
+          makerCosign.signatureHex,
+          makerCosign.publicKeyHex,
+        );
+        txHash = res.txHash;
+        settleMode = 'onchain';
+        try {
+          anchoredHash = await getAnchoredAuditHash(
+            publicClient,
+            DEFAULT_DESK_ADDRESS,
+            batch.batchId,
+          );
+        } catch {
+          anchoredHash = bundleHash;
+        }
+        await syncChainState();
+      } else {
+        validateDemoNettedSettlement(batch, demoBalances, queuedHashes, consumedQuoteHashes);
+        const partyALower = batch.partyA.toLowerCase();
+        const partyAOutgoing = batch.deltas.reduce(
+          (sum, d) => (d.from.toLowerCase() === partyALower ? sum + d.amount : sum),
+          0n,
+        );
+
+        setDemoBalances((prev) =>
+          prev.map((row) => {
+            let nextVault = row.vaultBalance;
+            for (const d of batch.deltas) {
+              if (d.token.toLowerCase() !== row.address.toLowerCase()) continue;
+              if (d.from.toLowerCase() === partyALower) {
+                nextVault -= d.amount;
+              } else if (d.to.toLowerCase() === partyALower) {
+                nextVault += d.amount;
+              }
+            }
+            return nextVault === row.vaultBalance ? row : { ...row, vaultBalance: nextVault };
+          }),
+        );
+
+        setDemoStats((prev) => ({
+          settledFills: prev.settledFills + BigInt(batch.fillCount),
+          trancheAborts: prev.trancheAborts,
+          settledNotional: prev.settledNotional + partyAOutgoing,
+        }));
+      }
+
+      const primaryWinner = nettingQueue[0].quoteEntry;
+      await finalizeSettlementAudit({
+        tradeId: batch.batchId,
+        winner: primaryWinner,
+        sealedAudit,
+        bundleHash,
+        anchoredHash,
+        txHash,
+        settleMode,
+        settlementMode: 'netted',
+        extraConsumedHashes: queuedHashes,
+      });
+
+      setLastNettedReceipt({
+        batchId: batch.batchId,
+        batchHash,
+        auditBundleHash: bundleHash,
+        fillCount: batch.fillCount,
+        deltaCount: batch.deltas.length,
+        deltas: batch.deltas,
+        partyA: batch.partyA,
+        partyB: batch.partyB,
+        deskName: primaryWinner.deskName,
+        txHash,
+        mode: settleMode,
+        settledAtMs: Date.now(),
+      });
+
+      setNettingQueue([]);
+      setStagedNettedBatch(null);
+      setMakerCosign(null);
+    } catch (err) {
+      setNettedError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSettlingNetted(false);
+    }
+  };
+
   const activeBalances = sessionMode === 'qorex' && hasLiveDesk ? onchainBalances : demoBalances;
   const activeStats = sessionMode === 'qorex' && hasLiveDesk ? onchainStats : demoStats;
   const effectiveProtocolFeeBps = sessionMode === 'qorex' && hasLiveDesk ? protocolFeeBps : 0;
@@ -1387,6 +2227,15 @@ export default function HomePage() {
 
           {/* Right: Relay Transport Badge + Demo Session + QoreX RainbowKit */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsNettingDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded border border-purple-500/40 bg-purple-500/10 px-2.5 py-1.5 font-mono text-[11px] text-purple-200 transition hover:bg-purple-500/20"
+            >
+              <GitMerge className="h-3 w-3 text-purple-300" />
+              Netting Batch ({nettingQueue.length})
+            </button>
+
             <button
               type="button"
               onClick={() => void connectToRelay()}
@@ -1486,6 +2335,12 @@ export default function HomePage() {
               onReleaseTranche={handleReleaseTranche}
               onAdvanceDemoBlocks={handleAdvanceDemoBlocks}
               onRefreshBlock={refreshBlockAndActiveEscrows}
+              nettingQueue={nettingQueue}
+              nettingCalculation={nettingCalculation}
+              isStagingNettingSample={isStagingNettingSample}
+              onQueueQuoteForNetting={handleQueueQuoteForNetting}
+              onOpenNettingDrawer={() => setIsNettingDrawerOpen(true)}
+              onStageOffsettingSample={handleStageOffsettingSample}
               onSimulateRogueAndSlash={handleSimulateRogueAndSlash}
               onRestockVanguard={handleRestockVanguard}
             />
@@ -1520,6 +2375,38 @@ export default function HomePage() {
           </span>
         </div>
       </footer>
+
+      <NettingDrawer
+        isOpen={isNettingDrawerOpen}
+        onClose={() => setIsNettingDrawerOpen(false)}
+        sessionMode={sessionMode}
+        relayMode={relayMode}
+        activeAddress={activeAddress}
+        hasLiveDesk={hasLiveDesk}
+        roomId={roomId}
+        roomEpoch={effectiveRoomEpoch}
+        protocolFeeBps={effectiveProtocolFeeBps}
+        queue={nettingQueue}
+        liveCalculation={nettingCalculation}
+        targetDeskName={targetNettingDeskName}
+        consumedQuoteHashes={consumedQuoteHashes}
+        takerPqcPublicKeyHex={activeTakerPqcKeys?.publicKeyHex ?? null}
+        takerDeskPqcKeyBound={takerDeskPqcKeyBound}
+        isBindingTakerPqcKey={isBindingTakerPqcKey}
+        isStagingSample={isStagingNettingSample}
+        isRequestingCosign={isRequestingNettingCosign}
+        isSettlingNetted={isSettlingNetted}
+        stagedBatch={stagedNettedBatch}
+        makerCosign={makerCosign}
+        nettedError={nettedError}
+        lastNettedReceipt={lastNettedReceipt}
+        onRemoveQueuedQuote={handleRemoveQueuedQuote}
+        onClearQueue={handleClearNettingQueue}
+        onStageOffsettingSample={handleStageOffsettingSample}
+        onBindTakerDeskPqcKey={handleBindTakerDeskPqcKey}
+        onRequestMakerCosign={handleRequestMakerCosign}
+        onExecuteNettedSettlement={handleExecuteNettedSettlement}
+      />
     </div>
   );
 }

@@ -15,9 +15,14 @@ import {
   TOKENS,
   buildAndSealAuditBundle,
   computeKemKeyHash,
+  computeNetDeltas,
   signAndSealQuote,
+  signNettedBatch,
   unsealAndVerifyQuote,
+  verifyNettedBatchSignature,
   type AuditBundlePayload,
+  type NettedEpochBatch,
+  type NettingProposalPayload,
   type Quote,
   type RfqPayload,
   type VerifiedQuote,
@@ -35,8 +40,10 @@ import {
   attemptRivalDecryption,
   buildDemoSeededVaultBalances,
   computeTrancheSchedule,
+  cosignNettedBatchWithSandboxMaker,
   executeOpenTrancheEscrow,
   executeReleaseTranche,
+  executeSettleNettedEpoch,
   flipCiphertextByte,
   generateRandomChunkBps,
   getSandboxMakerDirectory,
@@ -786,5 +793,225 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
     expect(livePreview.makerChunks.reduce((a, b) => a + b, 0n)).toBe(
       verifiedQuote.quote.makerAmount - livePreview.protocolFee,
     );
+  });
+
+  it('executeSettleNettedEpoch fails closed on reverted receipts / missing logs and cosignNettedBatchWithSandboxMaker verifies dual ML-DSA-87', async () => {
+    const taker = getDemoTakerIdentity();
+    const atlas = deriveDeterministicIdentity('qoredark:maker:atlas-tight-desk-v1');
+    const auditor = getDefaultAuditorIdentity();
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+    const q1: Quote = {
+      rfqId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      roomId: 1n,
+      roomEpoch: 1n,
+      maker: atlas.address,
+      taker: taker.address,
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 32_000_000_000n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      deadline: nowSec + 180n,
+      nonce: 301n,
+      inventoryGroupId: 901n,
+    };
+    const q2: Quote = {
+      rfqId: '0x2222222222222222222222222222222222222222222222222222222222222222',
+      roomId: 1n,
+      roomEpoch: 1n,
+      maker: atlas.address,
+      taker: taker.address,
+      makerToken: TOKENS.fETH.address,
+      makerAmount: 6n * 10n ** 18n,
+      takerToken: TOKENS.fUSD.address,
+      takerAmount: 19_100_000_000n,
+      deadline: nowSec + 180n,
+      nonce: 302n,
+      inventoryGroupId: 902n,
+    };
+
+    const env1 = await signAndSealQuote(
+      q1,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      atlas.pqcKeys.secretKey,
+      atlas.pqcKeys.publicKey,
+      taker.kemRecipient,
+      auditor.kemRecipient,
+    );
+    const env2 = await signAndSealQuote(
+      q2,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      atlas.pqcKeys.secretKey,
+      atlas.pqcKeys.publicKey,
+      taker.kemRecipient,
+      auditor.kemRecipient,
+    );
+
+    const v1 = await unsealAndVerifyQuote(
+      env1,
+      taker.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+    const v2 = await unsealAndVerifyQuote(
+      env2,
+      taker.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+
+    const calc = computeNetDeltas([v1.quote, v2.quote], taker.address, atlas.address);
+    const batchId: Hex = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const auditBundleHash: Hex = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const batch: NettedEpochBatch = {
+      batchId,
+      roomId: 1n,
+      roomEpoch: 1n,
+      partyA: taker.address,
+      partyB: atlas.address,
+      deadline: nowSec + 150n,
+      nonce: 55n,
+      fillCount: 2,
+      auditBundleHash,
+      deltas: calc.deltas,
+    };
+
+    const proposal: NettingProposalPayload = {
+      version: 1,
+      kind: 'netting-propose',
+      batch,
+      quotes: [
+        {
+          quote: v1.quote,
+          quoteHash: v1.quoteHash,
+          makerSignatureHex: v1.makerSignatureHex,
+          makerPublicKeyHex: v1.makerPublicKeyHex,
+          selected: true,
+        },
+        {
+          quote: v2.quote,
+          quoteHash: v2.quoteHash,
+          makerSignatureHex: v2.makerSignatureHex,
+          makerPublicKeyHex: v2.makerPublicKeyHex,
+          selected: true,
+        },
+      ],
+      takerKemRecipient: taker.kemRecipient,
+      createdAt: Number(nowSec),
+    };
+
+    const cosignRes = await cosignNettedBatchWithSandboxMaker(
+      proposal,
+      taker.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      auditor.kemRecipient,
+    );
+    expect(
+      verifyNettedBatchSignature(
+        batch,
+        CHAIN_CONFIG.evmChainId,
+        DEFAULT_DESK_ADDRESS,
+        cosignRes.cosign.makerSignatureHex,
+        cosignRes.cosign.makerPublicKeyHex,
+      ),
+    ).toBe(true);
+
+    const takerSig = signNettedBatch(
+      batch,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      taker.pqcKeys.secretKey,
+      taker.pqcKeys.publicKey,
+    );
+
+    const txHash: Hex = '0x9999999999999999999999999999999999999999999999999999999999999999';
+    const walletClient = {
+      account: { address: taker.address, type: 'json-rpc' as const },
+      chain: undefined,
+      writeContract: async () => txHash,
+    } as unknown as WalletClient;
+
+    const makePublicClient = (receipt: {
+      status: 'success' | 'reverted';
+      blockNumber: bigint;
+      logs: unknown[];
+    }): PublicClient =>
+      ({
+        waitForTransactionReceipt: async () => receipt,
+      }) as unknown as PublicClient;
+
+    // 1. Reverted receipt MUST reject
+    await expect(
+      executeSettleNettedEpoch(
+        walletClient,
+        makePublicClient({ status: 'reverted', blockNumber: 200n, logs: [] }),
+        DEFAULT_DESK_ADDRESS,
+        batch,
+        takerSig.signatureHex,
+        takerSig.publicKeyHex,
+        cosignRes.cosign.makerSignatureHex,
+        cosignRes.cosign.makerPublicKeyHex,
+      ),
+    ).rejects.toThrow(/revert/i);
+
+    // 2. Missing NettedEpochSettled event log MUST reject
+    await expect(
+      executeSettleNettedEpoch(
+        walletClient,
+        makePublicClient({ status: 'success', blockNumber: 200n, logs: [] }),
+        DEFAULT_DESK_ADDRESS,
+        batch,
+        takerSig.signatureHex,
+        takerSig.publicKeyHex,
+        cosignRes.cosign.makerSignatureHex,
+        cosignRes.cosign.makerPublicKeyHex,
+      ),
+    ).rejects.toThrow(/NettedEpochSettled/i);
+
+    // 3. Valid receipt with NettedEpochSettled log resolves cleanly
+    const settledTopics = encodeEventTopics({
+      abi: QORE_DARK_DESK_ABI,
+      eventName: 'NettedEpochSettled',
+      args: {
+        batchId,
+        roomId: batch.roomId,
+        partyA: batch.partyA,
+      },
+    });
+    const settledData = encodeAbiParameters(
+      [
+        { type: 'address', name: 'partyB' },
+        { type: 'uint32', name: 'fillCount' },
+        { type: 'uint8', name: 'deltaCount' },
+        { type: 'bytes32', name: 'auditBundleHash' },
+      ],
+      [batch.partyB, batch.fillCount, batch.deltas.length, batch.auditBundleHash],
+    );
+    const settledRes = await executeSettleNettedEpoch(
+      walletClient,
+      makePublicClient({
+        status: 'success',
+        blockNumber: 200n,
+        logs: [{ address: DEFAULT_DESK_ADDRESS, topics: settledTopics, data: settledData }],
+      }),
+      DEFAULT_DESK_ADDRESS,
+      batch,
+      takerSig.signatureHex,
+      takerSig.publicKeyHex,
+      cosignRes.cosign.makerSignatureHex,
+      cosignRes.cosign.makerPublicKeyHex,
+    );
+    expect(settledRes).toEqual({
+      txHash,
+      batchId,
+      blockNumber: 200n,
+      fillCount: 2,
+      deltaCount: 2,
+    });
   });
 });

@@ -12,24 +12,35 @@ import {
   AuditHashMismatchError,
   EnvelopeValidationError,
   InvalidQuoteSignatureError,
+  NETTED_BATCH_TYPEHASH,
+  NET_DELTA_TYPEHASH,
   QORE_DARK_DESK_ABI,
   QUOTE_TYPEHASH,
   StaleRoomEpochError,
   buildAndSealAuditBundle,
   computeKemKeyHash,
+  computeNetDeltas,
   computePqcKeyHash,
   deserializeEnvelope,
   deserializeQuote,
   deserializeQuoteEnvelope,
+  hashNettedBatch,
   hashQuote,
+  sealNettingEnvelope,
   sealRfqEnvelope,
   serializeEnvelope,
   serializeQuote,
   signAndSealQuote,
+  signNettedBatch,
   unsealAndVerifyQuote,
+  unsealNettingEnvelope,
   unsealRfqEnvelope,
   verifyAndUnsealAuditBundle,
+  verifyNettedBatchSignature,
   type AuditBundlePayload,
+  type NettedEpochBatch,
+  type NettingCosignPayload,
+  type NettingProposalPayload,
   type Quote,
   type RfqPayload,
 } from '../index';
@@ -557,5 +568,208 @@ describe('QoreDark Shared Crypto Core', () => {
     await expect(
       unsealAndVerifyQuote(spoofedQuoteEnvelope, takerKem, CHAIN_CONFIG.evmChainId, deskAddr, 3n),
     ).rejects.toThrow();
+  });
+
+  it('test_NettedBatchHashMatchesSolidity', async () => {
+    // 1. computeNetDeltas nets 3 offsetting fills (+10 fETH, -6 fETH, +2 fETH -> +6 fETH vs +19,400 fUSD)
+    const nowSec = 1_700_000_000n;
+    const f1: Quote = {
+      rfqId: `0x${'01'.repeat(32)}`,
+      roomId: 1n,
+      roomEpoch: 2n,
+      maker: makerAAddr,
+      taker: takerAddr,
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 32_000_000_000n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10_000_000_000_000_000_000n,
+      deadline: nowSec + 180n,
+      nonce: 1n,
+      inventoryGroupId: 1n,
+    };
+    const f2: Quote = {
+      rfqId: `0x${'02'.repeat(32)}`,
+      roomId: 1n,
+      roomEpoch: 2n,
+      maker: makerAAddr,
+      taker: takerAddr,
+      makerToken: TOKENS.fETH.address,
+      makerAmount: 6_000_000_000_000_000_000n,
+      takerToken: TOKENS.fUSD.address,
+      takerAmount: 19_100_000_000n,
+      deadline: nowSec + 180n,
+      nonce: 2n,
+      inventoryGroupId: 2n,
+    };
+    const f3: Quote = {
+      rfqId: `0x${'03'.repeat(32)}`,
+      roomId: 1n,
+      roomEpoch: 2n,
+      maker: makerAAddr,
+      taker: takerAddr,
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 6_500_000_000n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 2_000_000_000_000_000_000n,
+      deadline: nowSec + 180n,
+      nonce: 3n,
+      inventoryGroupId: 3n,
+    };
+
+    const calc = computeNetDeltas([f1, f2, f3], takerAddr, makerAAddr);
+    expect(calc.fillCount).toBe(3);
+    expect(calc.grossLegCount).toBe(6);
+    expect(calc.netDeltaCount).toBe(2);
+    expect(calc.compressionRatio).toBe(3);
+    expect(calc.deltas).toEqual([
+      {
+        token: getAddress(TOKENS.fETH.address),
+        from: getAddress(takerAddr),
+        to: getAddress(makerAAddr),
+        amount: 6_000_000_000_000_000_000n,
+      },
+      {
+        token: getAddress(TOKENS.fUSD.address),
+        from: getAddress(makerAAddr),
+        to: getAddress(takerAddr),
+        amount: 19_400_000_000n,
+      },
+    ]);
+
+    // Exact Chain 9800 NettedEpochBatch vector matching QoreDarkDesk.Layer2.t.sol
+    const batch: NettedEpochBatch = {
+      batchId: `0x${'aa'.repeat(32)}`,
+      roomId: 1n,
+      roomEpoch: 2n,
+      partyA: takerAddr,
+      partyB: makerAAddr,
+      deadline: 1_700_000_300n,
+      nonce: 42n,
+      fillCount: 3,
+      auditBundleHash: `0x${'bb'.repeat(32)}`,
+      deltas: calc.deltas,
+    };
+
+    expect(NET_DELTA_TYPEHASH).toBe(
+      keccak256(new TextEncoder().encode('NetDelta(address token,address from,address to,uint256 amount)')),
+    );
+    expect(NETTED_BATCH_TYPEHASH).toBe(
+      keccak256(
+        new TextEncoder().encode(
+          'NettedEpochBatch(bytes32 batchId,uint256 roomId,uint64 roomEpoch,address partyA,address partyB,uint64 deadline,uint64 nonce,uint32 fillCount,bytes32 auditBundleHash,bytes32 deltasHash)',
+        ),
+      ),
+    );
+
+    const batchHash = hashNettedBatch(CHAIN_CONFIG.evmChainId, deskAddr, batch);
+    expect(batchHash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(batchHash).toBe('0x595e57675173e3ae29488d26298d6db35e70eea38fec0ed8790c6b53f382dcdf');
+
+    // Dual ML-DSA-87 sign & verify
+    const takerPq = pqKeyFromSeed(deterministicSeed(51));
+    const makerPq = pqKeyFromSeed(deterministicSeed(52));
+    const sigA = signNettedBatch(
+      batch,
+      CHAIN_CONFIG.evmChainId,
+      deskAddr,
+      takerPq.secretKey,
+      takerPq.publicKey,
+    );
+    const sigB = signNettedBatch(
+      batch,
+      CHAIN_CONFIG.evmChainId,
+      deskAddr,
+      makerPq.secretKey,
+      makerPq.publicKey,
+    );
+    expect(
+      verifyNettedBatchSignature(
+        batch,
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+        sigA.signatureHex,
+        sigA.publicKeyHex,
+      ),
+    ).toBe(true);
+    expect(
+      verifyNettedBatchSignature(
+        batch,
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+        sigB.signatureHex,
+        sigB.publicKeyHex,
+      ),
+    ).toBe(true);
+    expect(
+      verifyNettedBatchSignature(
+        { ...batch, nonce: 43n },
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+        sigB.signatureHex,
+        sigB.publicKeyHex,
+      ),
+    ).toBe(false);
+
+    // Hybrid QoreSeal netting envelope round-trip + rival rejection
+    const takerKem = sealKeysFromSeed(deterministicSeed(53));
+    const makerKem = sealKeysFromSeed(deterministicSeed(54));
+    const outsiderKem = sealKeysFromSeed(deterministicSeed(55));
+
+    const proposalPayload: NettingProposalPayload = {
+      version: 1,
+      kind: 'netting-propose',
+      batch,
+      quotes: [
+        {
+          quote: f1,
+          quoteHash: hashQuote(CHAIN_CONFIG.evmChainId, deskAddr, f1),
+          makerSignatureHex: `0x${'11'.repeat(PQC_CONSTANTS.mlDsa87SignatureLength)}`,
+          makerPublicKeyHex: toHex(makerPq.publicKey),
+          selected: true,
+        },
+        {
+          quote: f2,
+          quoteHash: hashQuote(CHAIN_CONFIG.evmChainId, deskAddr, f2),
+          makerSignatureHex: `0x${'22'.repeat(PQC_CONSTANTS.mlDsa87SignatureLength)}`,
+          makerPublicKeyHex: toHex(makerPq.publicKey),
+          selected: true,
+        },
+      ],
+      takerKemRecipient: recipientOf(takerKem),
+      createdAt: 1_700_000_010,
+    };
+
+    const propEnv = await sealNettingEnvelope(proposalPayload, [recipientOf(makerKem)]);
+    const unsealedProp = await unsealNettingEnvelope(propEnv, makerKem, 2n);
+    expect(unsealedProp.kind).toBe('netting-propose');
+    if (unsealedProp.kind === 'netting-propose') {
+      expect(unsealedProp.batch.batchId).toBe(batch.batchId);
+      expect(unsealedProp.batch.deltas).toEqual(batch.deltas);
+    }
+    await expect(unsealNettingEnvelope(propEnv, outsiderKem, 2n)).rejects.toThrow();
+
+    const cosignPayload: NettingCosignPayload = {
+      version: 1,
+      kind: 'netting-cosign',
+      batchId: batch.batchId,
+      roomId: batch.roomId,
+      roomEpoch: batch.roomEpoch,
+      batchHash,
+      partyA: batch.partyA,
+      partyB: batch.partyB,
+      makerSignatureHex: sigB.signatureHex,
+      makerPublicKeyHex: sigB.publicKeyHex,
+      createdAt: 1_700_000_012,
+    };
+    const cosignEnv = await sealNettingEnvelope(cosignPayload, [recipientOf(takerKem)]);
+    const unsealedCosign = await unsealNettingEnvelope(cosignEnv, takerKem, 2n);
+    expect(unsealedCosign.kind).toBe('netting-cosign');
+
+    // ABI includes settleNettedEpoch and nettedBatchHash
+    const fnNames = new Set(
+      QORE_DARK_DESK_ABI.filter((e) => e.type === 'function').map((e) => e.name),
+    );
+    expect(fnNames.has('settleNettedEpoch')).toBe(true);
+    expect(fnNames.has('nettedBatchHash')).toBe(true);
   });
 });

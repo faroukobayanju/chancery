@@ -13,9 +13,11 @@ import {
   assertBytes32Hex,
   assertEvenHexBytes,
   assertUint256,
+  assertUint32,
   assertUint64,
   computeKemKeyHash,
   computePqcKeyHash,
+  hashNettedBatch,
   hashQuote,
   parseBigIntDecimal,
 } from './hashing.js';
@@ -29,6 +31,11 @@ import {
   type EnvelopeKind,
   type KemRecipient,
   type KemSecretKey,
+  type NetDelta,
+  type NettedEpochBatch,
+  type NettingCosignPayload,
+  type NettingEnvelopePayload,
+  type NettingProposalPayload,
   type Quote,
   type RfqPayload,
   type SealedEnvelope,
@@ -36,6 +43,10 @@ import {
   type SerializedAuditBundlePayload,
   type SerializedAuditQuoteRecord,
   type SerializedKemRecipient,
+  type SerializedNetDelta,
+  type SerializedNettedEpochBatch,
+  type SerializedNettingCosignPayload,
+  type SerializedNettingProposalPayload,
   type SerializedQuote,
   type SerializedRfqPayload,
   type SerializedSealedEnvelope,
@@ -66,6 +77,10 @@ function buildAuditAad(roomId: bigint, roomEpoch: bigint, auditRefId: Hex): Uint
   return utf8Encoder.encode(
     `qoredark:audit:v1:${roomId.toString()}:${roomEpoch.toString()}:${auditRefId.toLowerCase()}`,
   );
+}
+
+function buildNettingAad(roomId: bigint, roomEpoch: bigint): Uint8Array {
+  return utf8Encoder.encode(`qoredark:netting:v1:${roomId.toString()}:${roomEpoch.toString()}`);
 }
 
 function parseJsonObject(bytes: Uint8Array, label: string): Record<string, unknown> {
@@ -345,6 +360,69 @@ function deserializeAuditQuoteRecord(raw: SerializedAuditQuoteRecord): AuditQuot
   };
 }
 
+export function serializeNetDelta(delta: NetDelta): SerializedNetDelta {
+  return {
+    token: assertAddress(delta.token, 'delta.token'),
+    from: assertAddress(delta.from, 'delta.from'),
+    to: assertAddress(delta.to, 'delta.to'),
+    amount: assertUint256(delta.amount, 'delta.amount').toString(),
+  };
+}
+
+export function deserializeNetDelta(raw: SerializedNetDelta): NetDelta {
+  if (!raw || typeof raw !== 'object') {
+    throw new EnvelopeValidationError('SerializedNetDelta must be an object');
+  }
+  return {
+    token: assertAddress(raw.token, 'delta.token'),
+    from: assertAddress(raw.from, 'delta.from'),
+    to: assertAddress(raw.to, 'delta.to'),
+    amount: assertUint256(parseBigIntDecimal(raw.amount, 'delta.amount'), 'delta.amount'),
+  };
+}
+
+export function serializeNettedBatch(batch: NettedEpochBatch): SerializedNettedEpochBatch {
+  if (!Array.isArray(batch.deltas)) {
+    throw new EnvelopeValidationError('batch.deltas must be an array');
+  }
+  return {
+    batchId: assertBytes32Hex(batch.batchId, 'batch.batchId'),
+    roomId: assertUint256(batch.roomId, 'batch.roomId').toString(),
+    roomEpoch: assertUint64(batch.roomEpoch, 'batch.roomEpoch').toString(),
+    partyA: assertAddress(batch.partyA, 'batch.partyA'),
+    partyB: assertAddress(batch.partyB, 'batch.partyB'),
+    deadline: assertUint64(batch.deadline, 'batch.deadline').toString(),
+    nonce: assertUint64(batch.nonce, 'batch.nonce').toString(),
+    fillCount: assertUint32(batch.fillCount, 'batch.fillCount'),
+    auditBundleHash: assertBytes32Hex(batch.auditBundleHash, 'batch.auditBundleHash'),
+    deltas: batch.deltas.map(serializeNetDelta),
+  };
+}
+
+export function deserializeNettedBatch(raw: SerializedNettedEpochBatch): NettedEpochBatch {
+  if (!raw || typeof raw !== 'object') {
+    throw new EnvelopeValidationError('SerializedNettedEpochBatch must be an object');
+  }
+  if (!Array.isArray(raw.deltas)) {
+    throw new EnvelopeValidationError('batch.deltas must be an array');
+  }
+  return {
+    batchId: assertBytes32Hex(raw.batchId, 'batch.batchId'),
+    roomId: assertUint256(parseBigIntDecimal(raw.roomId, 'batch.roomId'), 'batch.roomId'),
+    roomEpoch: assertUint64(
+      parseBigIntDecimal(raw.roomEpoch, 'batch.roomEpoch'),
+      'batch.roomEpoch',
+    ),
+    partyA: assertAddress(raw.partyA, 'batch.partyA'),
+    partyB: assertAddress(raw.partyB, 'batch.partyB'),
+    deadline: assertUint64(parseBigIntDecimal(raw.deadline, 'batch.deadline'), 'batch.deadline'),
+    nonce: assertUint64(parseBigIntDecimal(raw.nonce, 'batch.nonce'), 'batch.nonce'),
+    fillCount: assertUint32(raw.fillCount, 'batch.fillCount'),
+    auditBundleHash: assertBytes32Hex(raw.auditBundleHash, 'batch.auditBundleHash'),
+    deltas: raw.deltas.map(deserializeNetDelta),
+  };
+}
+
 export function serializeAuditBundle(bundle: AuditBundlePayload): SerializedAuditBundlePayload {
   if (bundle.version !== 1) {
     throw new EnvelopeValidationError(`Unsupported audit bundle version: ${String(bundle.version)}`);
@@ -377,6 +455,9 @@ export function serializeAuditBundle(bundle: AuditBundlePayload): SerializedAudi
   }
   if (bundle.tradeId !== undefined) {
     out.tradeId = assertBytes32Hex(bundle.tradeId, 'bundle.tradeId');
+  }
+  if (bundle.nettedBatch !== undefined) {
+    out.nettedBatch = serializeNettedBatch(bundle.nettedBatch);
   }
   return out;
 }
@@ -412,6 +493,9 @@ export function deserializeAuditBundle(raw: SerializedAuditBundlePayload): Audit
   if (raw.tradeId !== undefined) {
     out.tradeId = assertBytes32Hex(raw.tradeId, 'bundle.tradeId');
   }
+  if (raw.nettedBatch !== undefined) {
+    out.nettedBatch = deserializeNettedBatch(raw.nettedBatch);
+  }
   return out;
 }
 
@@ -446,7 +530,13 @@ export function deserializeEnvelope(raw: SerializedSealedEnvelope): SealedEnvelo
   if (raw.version !== 1) {
     throw new EnvelopeValidationError(`Unsupported envelope version: ${String(raw.version)}`);
   }
-  if (raw.kind !== 'rfq' && raw.kind !== 'quote' && raw.kind !== 'audit') {
+  if (
+    raw.kind !== 'rfq' &&
+    raw.kind !== 'quote' &&
+    raw.kind !== 'audit' &&
+    raw.kind !== 'netting-propose' &&
+    raw.kind !== 'netting-cosign'
+  ) {
     throw new EnvelopeValidationError(`Invalid envelope kind: ${String(raw.kind)}`);
   }
   if (typeof raw.chainId !== 'string' || raw.chainId.length === 0) {
@@ -835,4 +925,330 @@ export async function verifyAndUnsealAuditBundle(
   }
 
   return bundle;
+}
+
+function assertMlDsa87KeyPair(secretKey: Uint8Array, publicKey: Uint8Array): void {
+  if (
+    !(secretKey instanceof Uint8Array) ||
+    secretKey.length !== PQC_CONSTANTS.mlDsa87SecretKeyLength
+  ) {
+    throw new EnvelopeValidationError(
+      `Invalid ML-DSA-87 secret key length: expected ${PQC_CONSTANTS.mlDsa87SecretKeyLength}, got ${secretKey?.length ?? 0}`,
+    );
+  }
+  if (
+    !(publicKey instanceof Uint8Array) ||
+    publicKey.length !== PQC_CONSTANTS.mlDsa87PublicKeyLength
+  ) {
+    throw new EnvelopeValidationError(
+      `Invalid ML-DSA-87 public key length: expected ${PQC_CONSTANTS.mlDsa87PublicKeyLength}, got ${publicKey?.length ?? 0}`,
+    );
+  }
+}
+
+/**
+ * Signs `hashNettedBatch(chainId, contractAddr, batch)` with a party's `ML-DSA-87` secret key.
+ */
+export function signNettedBatch(
+  batch: NettedEpochBatch,
+  chainId: number | bigint,
+  contractAddr: Address | Hex,
+  secretKey: Uint8Array,
+  publicKey: Uint8Array,
+): {
+  batchHash: Hex;
+  signature: Uint8Array;
+  signatureHex: Hex;
+  publicKeyHex: Hex;
+  pqcKeyHash: Hex;
+} {
+  assertMlDsa87KeyPair(secretKey, publicKey);
+  const normalizedBatch = deserializeNettedBatch(serializeNettedBatch(batch));
+  const batchHash = hashNettedBatch(chainId, contractAddr, normalizedBatch);
+  const digestBytes = assertEvenHexBytes(batchHash, 'batchHash');
+
+  const signature = pqSign(secretKey, digestBytes);
+  if (
+    signature.length !== PQC_CONSTANTS.mlDsa87SignatureLength ||
+    !pqVerify(publicKey, digestBytes, signature)
+  ) {
+    throw new InvalidQuoteSignatureError(
+      batchHash,
+      'ML-DSA-87 public key does not verify produced netted batch signature',
+    );
+  }
+
+  return {
+    batchHash,
+    signature,
+    signatureHex: toHex(signature),
+    publicKeyHex: toHex(publicKey),
+    pqcKeyHash: computePqcKeyHash(publicKey),
+  };
+}
+
+/**
+ * Verifies an `ML-DSA-87` signature over `hashNettedBatch(chainId, contractAddr, batch)`.
+ */
+export function verifyNettedBatchSignature(
+  batch: NettedEpochBatch,
+  chainId: number | bigint,
+  contractAddr: Address | Hex,
+  signatureHex: Hex | Uint8Array,
+  publicKeyHex: Hex | Uint8Array,
+): boolean {
+  const normalizedBatch = deserializeNettedBatch(serializeNettedBatch(batch));
+  const batchHash = hashNettedBatch(chainId, contractAddr, normalizedBatch);
+  const digestBytes = assertEvenHexBytes(batchHash, 'batchHash');
+
+  const sigBytes =
+    signatureHex instanceof Uint8Array
+      ? signatureHex
+      : assertEvenHexBytes(signatureHex, 'signatureHex');
+  const pkBytes =
+    publicKeyHex instanceof Uint8Array
+      ? publicKeyHex
+      : assertEvenHexBytes(publicKeyHex, 'publicKeyHex');
+
+  if (
+    sigBytes.length !== PQC_CONSTANTS.mlDsa87SignatureLength ||
+    pkBytes.length !== PQC_CONSTANTS.mlDsa87PublicKeyLength
+  ) {
+    return false;
+  }
+
+  return pqVerify(pkBytes, digestBytes, sigBytes);
+}
+
+function serializeNettingProposal(
+  payload: NettingProposalPayload,
+): SerializedNettingProposalPayload {
+  if (payload.version !== 1 || payload.kind !== 'netting-propose') {
+    throw new EnvelopeValidationError('Invalid NettingProposalPayload version or kind');
+  }
+  if (!Array.isArray(payload.quotes)) {
+    throw new EnvelopeValidationError('NettingProposalPayload quotes must be an array');
+  }
+  if (!Number.isFinite(payload.createdAt) || payload.createdAt < 0) {
+    throw new EnvelopeValidationError('Invalid NettingProposalPayload createdAt');
+  }
+  return {
+    version: 1,
+    kind: 'netting-propose',
+    batch: serializeNettedBatch(payload.batch),
+    quotes: payload.quotes.map(serializeAuditQuoteRecord),
+    takerKemRecipient: serializeKemRecipient(payload.takerKemRecipient),
+    createdAt: payload.createdAt,
+  };
+}
+
+function deserializeNettingProposal(
+  raw: SerializedNettingProposalPayload,
+): NettingProposalPayload {
+  if (!raw || typeof raw !== 'object' || raw.version !== 1 || raw.kind !== 'netting-propose') {
+    throw new EnvelopeValidationError('Invalid SerializedNettingProposalPayload');
+  }
+  if (!Array.isArray(raw.quotes)) {
+    throw new EnvelopeValidationError('Netting proposal quotes must be an array');
+  }
+  if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt) || raw.createdAt < 0) {
+    throw new EnvelopeValidationError('Invalid NettingProposalPayload createdAt');
+  }
+  return {
+    version: 1,
+    kind: 'netting-propose',
+    batch: deserializeNettedBatch(raw.batch),
+    quotes: raw.quotes.map(deserializeAuditQuoteRecord),
+    takerKemRecipient: deserializeKemRecipient(raw.takerKemRecipient),
+    createdAt: raw.createdAt,
+  };
+}
+
+function serializeNettingCosign(payload: NettingCosignPayload): SerializedNettingCosignPayload {
+  if (payload.version !== 1 || payload.kind !== 'netting-cosign') {
+    throw new EnvelopeValidationError('Invalid NettingCosignPayload version or kind');
+  }
+  const sigBytes = assertEvenHexBytes(payload.makerSignatureHex, 'cosign.makerSignatureHex');
+  if (sigBytes.length !== PQC_CONSTANTS.mlDsa87SignatureLength) {
+    throw new EnvelopeValidationError('Invalid ML-DSA-87 signature length in netting cosign');
+  }
+  const pkBytes = assertEvenHexBytes(payload.makerPublicKeyHex, 'cosign.makerPublicKeyHex');
+  if (pkBytes.length !== PQC_CONSTANTS.mlDsa87PublicKeyLength) {
+    throw new EnvelopeValidationError('Invalid ML-DSA-87 public key length in netting cosign');
+  }
+  if (!Number.isFinite(payload.createdAt) || payload.createdAt < 0) {
+    throw new EnvelopeValidationError('Invalid NettingCosignPayload createdAt');
+  }
+  return {
+    version: 1,
+    kind: 'netting-cosign',
+    batchId: assertBytes32Hex(payload.batchId, 'cosign.batchId'),
+    roomId: assertUint256(payload.roomId, 'cosign.roomId').toString(),
+    roomEpoch: assertUint64(payload.roomEpoch, 'cosign.roomEpoch').toString(),
+    batchHash: assertBytes32Hex(payload.batchHash, 'cosign.batchHash'),
+    partyA: assertAddress(payload.partyA, 'cosign.partyA'),
+    partyB: assertAddress(payload.partyB, 'cosign.partyB'),
+    makerSignatureHex: toHex(sigBytes),
+    makerPublicKeyHex: toHex(pkBytes),
+    createdAt: payload.createdAt,
+  };
+}
+
+function deserializeNettingCosign(raw: SerializedNettingCosignPayload): NettingCosignPayload {
+  if (!raw || typeof raw !== 'object' || raw.version !== 1 || raw.kind !== 'netting-cosign') {
+    throw new EnvelopeValidationError('Invalid SerializedNettingCosignPayload');
+  }
+  const sigBytes = assertEvenHexBytes(raw.makerSignatureHex, 'cosign.makerSignatureHex');
+  if (sigBytes.length !== PQC_CONSTANTS.mlDsa87SignatureLength) {
+    throw new EnvelopeValidationError('Invalid ML-DSA-87 signature length in netting cosign');
+  }
+  const pkBytes = assertEvenHexBytes(raw.makerPublicKeyHex, 'cosign.makerPublicKeyHex');
+  if (pkBytes.length !== PQC_CONSTANTS.mlDsa87PublicKeyLength) {
+    throw new EnvelopeValidationError('Invalid ML-DSA-87 public key length in netting cosign');
+  }
+  if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt) || raw.createdAt < 0) {
+    throw new EnvelopeValidationError('Invalid NettingCosignPayload createdAt');
+  }
+  return {
+    version: 1,
+    kind: 'netting-cosign',
+    batchId: assertBytes32Hex(raw.batchId, 'cosign.batchId'),
+    roomId: assertUint256(parseBigIntDecimal(raw.roomId, 'cosign.roomId'), 'cosign.roomId'),
+    roomEpoch: assertUint64(
+      parseBigIntDecimal(raw.roomEpoch, 'cosign.roomEpoch'),
+      'cosign.roomEpoch',
+    ),
+    batchHash: assertBytes32Hex(raw.batchHash, 'cosign.batchHash'),
+    partyA: assertAddress(raw.partyA, 'cosign.partyA'),
+    partyB: assertAddress(raw.partyB, 'cosign.partyB'),
+    makerSignatureHex: toHex(sigBytes),
+    makerPublicKeyHex: toHex(pkBytes),
+    createdAt: raw.createdAt,
+  };
+}
+
+/**
+ * Seals a bilateral netting proposal (`netting-propose`) or Maker co-signature (`netting-cosign`)
+ * using hybrid QoreSeal (ML-KEM-1024 + X25519 + AES-256-GCM) with `qoredark:netting:v1:${roomId}:${roomEpoch}` AAD.
+ */
+export async function sealNettingEnvelope(
+  payload: NettingEnvelopePayload,
+  recipients: KemRecipient[],
+  auditor?: KemRecipient,
+): Promise<SealedEnvelope> {
+  if (!Array.isArray(recipients) || recipients.length === 0) {
+    throw new EnvelopeValidationError('At least one recipient is required to seal a netting envelope');
+  }
+
+  let roomId: bigint;
+  let roomEpoch: bigint;
+  let batchId: Hex;
+  let serialized: SerializedNettingProposalPayload | SerializedNettingCosignPayload;
+
+  if (payload.kind === 'netting-propose') {
+    serialized = serializeNettingProposal(payload);
+    roomId = payload.batch.roomId;
+    roomEpoch = payload.batch.roomEpoch;
+    batchId = serialized.batch.batchId;
+  } else if (payload.kind === 'netting-cosign') {
+    serialized = serializeNettingCosign(payload);
+    roomId = payload.roomId;
+    roomEpoch = payload.roomEpoch;
+    batchId = serialized.batchId;
+  } else {
+    throw new EnvelopeValidationError(`Unsupported netting payload kind`);
+  }
+
+  const allRecipients = auditor ? [...recipients, auditor] : [...recipients];
+  const { uniqueRecipients, recipientKeyHashes } = dedupeRecipients(allRecipients);
+
+  const envelopeBytes = seal({
+    chainId: CHAIN_CONFIG.cosmosChainId,
+    purpose: PROTOCOL_CONSTANTS.nettingSealPurpose,
+    recipients: uniqueRecipients,
+    plaintext: utf8Encoder.encode(JSON.stringify(serialized)),
+    aad: buildNettingAad(roomId, roomEpoch),
+    mode: 'hybrid',
+  });
+
+  return {
+    version: 1,
+    kind: payload.kind,
+    chainId: CHAIN_CONFIG.cosmosChainId,
+    purpose: PROTOCOL_CONSTANTS.nettingSealPurpose,
+    roomId,
+    roomEpoch,
+    envelopeId: batchId,
+    recipientKeyHashes,
+    ciphertextHex: toHex(envelopeBytes),
+    createdAt: payload.createdAt,
+  };
+}
+
+/**
+ * Unseals a `netting-propose` or `netting-cosign` envelope, checking `expectedRoomEpoch`
+ * BEFORE decryption and verifying metadata parity (`kind`, `roomId`, `roomEpoch`, `batchId`).
+ */
+export async function unsealNettingEnvelope(
+  envelope: SealedEnvelope,
+  keys: KemSecretKey,
+  expectedRoomEpoch?: bigint,
+): Promise<NettingEnvelopePayload> {
+  if (envelope.kind !== 'netting-propose' && envelope.kind !== 'netting-cosign') {
+    throw new EnvelopeValidationError(
+      `Expected netting envelope kind, got ${String(envelope.kind)}`,
+    );
+  }
+  assertBaseEnvelope(envelope, envelope.kind, PROTOCOL_CONSTANTS.nettingSealPurpose);
+
+  if (expectedRoomEpoch !== undefined && envelope.roomEpoch !== expectedRoomEpoch) {
+    throw new StaleRoomEpochError(expectedRoomEpoch, envelope.roomEpoch);
+  }
+
+  const ciphertextBytes = assertEvenHexBytes(envelope.ciphertextHex, 'envelope.ciphertextHex');
+  const plaintextBytes = open({
+    chainId: envelope.chainId,
+    purpose: envelope.purpose,
+    envelope: ciphertextBytes,
+    keys,
+    aad: buildNettingAad(envelope.roomId, envelope.roomEpoch),
+  });
+
+  const parsed = parseJsonObject(plaintextBytes, 'nettingEnvelope');
+  if (parsed.kind !== envelope.kind) {
+    throw new EnvelopeValidationError(
+      `Decrypted netting kind (${String(parsed.kind)}) does not match envelope kind (${envelope.kind})`,
+    );
+  }
+
+  if (envelope.kind === 'netting-propose') {
+    const proposal = deserializeNettingProposal(
+      parsed as unknown as SerializedNettingProposalPayload,
+    );
+    if (
+      proposal.batch.roomId !== envelope.roomId ||
+      proposal.batch.roomEpoch !== envelope.roomEpoch
+    ) {
+      throw new EnvelopeValidationError(
+        'Decrypted netting proposal roomId/roomEpoch does not match envelope metadata',
+      );
+    }
+    if (proposal.batch.batchId.toLowerCase() !== envelope.envelopeId.toLowerCase()) {
+      throw new EnvelopeValidationError(
+        'Decrypted netting proposal batchId does not match envelopeId',
+      );
+    }
+    return proposal;
+  }
+
+  const cosign = deserializeNettingCosign(parsed as unknown as SerializedNettingCosignPayload);
+  if (cosign.roomId !== envelope.roomId || cosign.roomEpoch !== envelope.roomEpoch) {
+    throw new EnvelopeValidationError(
+      'Decrypted netting cosign roomId/roomEpoch does not match envelope metadata',
+    );
+  }
+  if (cosign.batchId.toLowerCase() !== envelope.envelopeId.toLowerCase()) {
+    throw new EnvelopeValidationError('Decrypted netting cosign batchId does not match envelopeId');
+  }
+  return cosign;
 }

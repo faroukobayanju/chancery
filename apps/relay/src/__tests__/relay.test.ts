@@ -8,16 +8,24 @@ import {
   TOKENS,
   buildAndSealAuditBundle,
   computeKemKeyHash,
+  computeNetDeltas,
   computePqcKeyHash,
   deserializeEnvelope,
   deserializeQuoteEnvelope,
+  hashNettedBatch,
+  sealNettingEnvelope,
   sealRfqEnvelope,
   serializeEnvelope,
   signAndSealQuote,
+  signNettedBatch,
   unsealAndVerifyQuote,
+  unsealNettingEnvelope,
   verifyAndUnsealAuditBundle,
+  verifyNettedBatchSignature,
   type AuditBundlePayload,
   type MakerDirectoryEntry,
+  type NettedEpochBatch,
+  type NettingProposalPayload,
   type Quote,
   type RelayWsMessage,
   type RfqPayload,
@@ -955,6 +963,261 @@ describe('QoreDark Blind Relay + Autonomous Maker Desks', () => {
         closeWs(taker2Ws),
         closeWs(makerWs),
         closeWs(hijackerWs),
+      ]);
+      await relay.close();
+    }
+  });
+
+  it('routes blind-relayed netting:propose to targeted Maker, rejects tampered deltas, and returns ML-DSA-87 netting:cosign', async () => {
+    const relay = await createRelayServer({ port: 0 });
+    const takerKem = sealKeysFromSeed(deterministicSeed(90));
+    const takerPq = pqKeyFromSeed(deterministicSeed(91));
+    const makerAKeys = deriveMakerKeysFromSeed('test:netting-maker-a');
+    const rivalMakerKeys = deriveMakerKeysFromSeed('test:netting-rival-b');
+
+    const makerA = new DarkMakerClient({
+      relayUrl: relay.wsUrl,
+      deskName: 'Atlas Netting Desk',
+      makerAddress: makerAKeys.address,
+      deskAddress: deskAddr,
+      chainId: CHAIN_CONFIG.evmChainId,
+      kemKeys: makerAKeys.kemKeys,
+      pqcKeys: makerAKeys.pqcKeys,
+      supportedRoomIds: [0n, 1n],
+      roomExpectedEpochs: { '1': 1n },
+      inventory: {
+        [TOKENS.fUSD.address]: 500_000n * 10n ** 6n,
+        [TOKENS.fETH.address]: 100n * 10n ** 18n,
+      },
+    });
+
+    const rivalMaker = new DarkMakerClient({
+      relayUrl: relay.wsUrl,
+      deskName: 'Rival Netting Desk',
+      makerAddress: rivalMakerKeys.address,
+      deskAddress: deskAddr,
+      chainId: CHAIN_CONFIG.evmChainId,
+      kemKeys: rivalMakerKeys.kemKeys,
+      pqcKeys: rivalMakerKeys.pqcKeys,
+      supportedRoomIds: [0n, 1n],
+      roomExpectedEpochs: { '1': 1n },
+      inventory: {
+        [TOKENS.fUSD.address]: 500_000n * 10n ** 6n,
+      },
+    });
+
+    const takerWs = await openWs(relay.wsUrl);
+    const wiretapWs = await openWs(relay.wsUrl);
+
+    try {
+      await Promise.all([makerA.connect(), rivalMaker.connect()]);
+      takerWs.send(
+        JSON.stringify({
+          type: 'taker:register',
+          taker: takerAddr,
+          kemKeyHash: computeKemKeyHash(recipientOf(takerKem)),
+        }),
+      );
+      wiretapWs.send(JSON.stringify({ type: 'wiretap:subscribe' }));
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const q1: Quote = {
+        rfqId: `0x${'11'.repeat(32)}`,
+        roomId: 1n,
+        roomEpoch: 1n,
+        maker: makerAKeys.address,
+        taker: takerAddr,
+        makerToken: TOKENS.fUSD.address,
+        makerAmount: 32_000_000_000n,
+        takerToken: TOKENS.fETH.address,
+        takerAmount: 10n * 10n ** 18n,
+        deadline: BigInt(nowSec + 180),
+        nonce: 1001n,
+        inventoryGroupId: 501n,
+      };
+      const q2: Quote = {
+        rfqId: `0x${'22'.repeat(32)}`,
+        roomId: 1n,
+        roomEpoch: 1n,
+        maker: makerAKeys.address,
+        taker: takerAddr,
+        makerToken: TOKENS.fETH.address,
+        makerAmount: 6n * 10n ** 18n,
+        takerToken: TOKENS.fUSD.address,
+        takerAmount: 19_100_000_000n,
+        deadline: BigInt(nowSec + 180),
+        nonce: 1002n,
+        inventoryGroupId: 502n,
+      };
+
+      const env1 = await signAndSealQuote(
+        q1,
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+        makerAKeys.pqcKeys.secretKey,
+        makerAKeys.pqcKeys.publicKey,
+        recipientOf(takerKem),
+      );
+      const env2 = await signAndSealQuote(
+        q2,
+        CHAIN_CONFIG.evmChainId,
+        deskAddr,
+        makerAKeys.pqcKeys.secretKey,
+        makerAKeys.pqcKeys.publicKey,
+        recipientOf(takerKem),
+      );
+      const v1 = await unsealAndVerifyQuote(env1, takerKem, CHAIN_CONFIG.evmChainId, deskAddr, 1n);
+      const v2 = await unsealAndVerifyQuote(env2, takerKem, CHAIN_CONFIG.evmChainId, deskAddr, 1n);
+
+      const calc = computeNetDeltas([v1.quote, v2.quote], takerAddr, makerAKeys.address);
+      const batchId = keccak256(hexToBytes(`0x${'dd'.repeat(32)}`));
+      const auditBundleHash = keccak256(hexToBytes(`0x${'ee'.repeat(32)}`));
+
+      const validBatch: NettedEpochBatch = {
+        batchId,
+        roomId: 1n,
+        roomEpoch: 1n,
+        partyA: getAddress(takerAddr),
+        partyB: getAddress(makerAKeys.address),
+        deadline: BigInt(nowSec + 120),
+        nonce: 77n,
+        fillCount: 2,
+        auditBundleHash,
+        deltas: calc.deltas,
+      };
+
+      const quotesRecords = [
+        {
+          quote: v1.quote,
+          quoteHash: v1.quoteHash,
+          makerSignatureHex: v1.makerSignatureHex,
+          makerPublicKeyHex: v1.makerPublicKeyHex,
+          selected: true,
+        },
+        {
+          quote: v2.quote,
+          quoteHash: v2.quoteHash,
+          makerSignatureHex: v2.makerSignatureHex,
+          makerPublicKeyHex: v2.makerPublicKeyHex,
+          selected: true,
+        },
+      ];
+
+      // 1. Tampered delta proposal (inflated fUSD payout to Taker) MUST be rejected by Maker SDK!
+      const makerErrors: Error[] = [];
+      makerA.onError((err) => makerErrors.push(err));
+      const tamperedBatch: NettedEpochBatch = {
+        ...validBatch,
+        batchId: keccak256(hexToBytes(`0x${'dc'.repeat(32)}`)),
+        deltas: validBatch.deltas.map((d) =>
+          d.token.toLowerCase() === TOKENS.fUSD.address.toLowerCase()
+            ? { ...d, amount: d.amount + 500_000_000n }
+            : d,
+        ),
+      };
+      const tamperedProposal: NettingProposalPayload = {
+        version: 1,
+        kind: 'netting-propose',
+        batch: tamperedBatch,
+        quotes: quotesRecords,
+        takerKemRecipient: recipientOf(takerKem),
+        createdAt: nowSec,
+      };
+      const tamperedEnv = serializeEnvelope(
+        await sealNettingEnvelope(tamperedProposal, [recipientOf(makerAKeys.kemKeys)]),
+      );
+      takerWs.send(JSON.stringify({ type: 'netting:propose', envelope: tamperedEnv }));
+      await new Promise((r) => setTimeout(r, 120));
+      expect(makerErrors.length).toBeGreaterThanOrEqual(1);
+
+      // 2. Valid proposal succeeds -> Maker co-signs via ML-DSA-87 -> Taker verifies both signatures
+      const cosignMsgPromise = waitForMessage(
+        takerWs,
+        (m): m is Extract<RelayWsMessage, { type: 'netting:cosign' }> => m.type === 'netting:cosign',
+      );
+      const wiretapProposePromise = waitForMessage(
+        wiretapWs,
+        (m): m is Extract<RelayWsMessage, { type: 'wiretap:event' }> =>
+          m.type === 'wiretap:event' &&
+          m.channel === 'netting-propose' &&
+          m.envelope.envelopeId.toLowerCase() === batchId.toLowerCase(),
+      );
+      const wiretapCosignPromise = waitForMessage(
+        wiretapWs,
+        (m): m is Extract<RelayWsMessage, { type: 'wiretap:event' }> =>
+          m.type === 'wiretap:event' && m.channel === 'netting-cosign',
+      );
+
+      const validProposal: NettingProposalPayload = {
+        version: 1,
+        kind: 'netting-propose',
+        batch: validBatch,
+        quotes: quotesRecords,
+        takerKemRecipient: recipientOf(takerKem),
+        createdAt: nowSec,
+      };
+      const validPropEnv = serializeEnvelope(
+        await sealNettingEnvelope(validProposal, [recipientOf(makerAKeys.kemKeys)]),
+      );
+      takerWs.send(JSON.stringify({ type: 'netting:propose', envelope: validPropEnv }));
+
+      const [cosignMsg, wiretapProp, wiretapCosign] = await Promise.all([
+        cosignMsgPromise,
+        wiretapProposePromise,
+        wiretapCosignPromise,
+      ]);
+      expect(wiretapProp.envelope.ciphertextHex).toBe(validPropEnv.ciphertextHex);
+      expect(wiretapCosign.envelope.ciphertextHex).toBe(cosignMsg.envelope.ciphertextHex);
+
+      // Rival Maker CANNOT decrypt either netting proposal or co-sign envelope
+      await expect(
+        unsealNettingEnvelope(deserializeEnvelope(cosignMsg.envelope), rivalMakerKeys.kemKeys, 1n),
+      ).rejects.toThrow();
+
+      // Taker unseals Maker's ML-DSA-87 co-signature and verifies BOTH partyA + partyB signatures
+      const cosignPayload = await unsealNettingEnvelope(
+        deserializeEnvelope(cosignMsg.envelope),
+        takerKem,
+        1n,
+      );
+      expect(cosignPayload.kind).toBe('netting-cosign');
+      if (cosignPayload.kind === 'netting-cosign') {
+        expect(cosignPayload.batchHash).toBe(
+          hashNettedBatch(CHAIN_CONFIG.evmChainId, deskAddr, validBatch),
+        );
+        expect(
+          verifyNettedBatchSignature(
+            validBatch,
+            CHAIN_CONFIG.evmChainId,
+            deskAddr,
+            cosignPayload.makerSignatureHex,
+            cosignPayload.makerPublicKeyHex,
+          ),
+        ).toBe(true);
+
+        const takerSig = signNettedBatch(
+          validBatch,
+          CHAIN_CONFIG.evmChainId,
+          deskAddr,
+          takerPq.secretKey,
+          takerPq.publicKey,
+        );
+        expect(
+          verifyNettedBatchSignature(
+            validBatch,
+            CHAIN_CONFIG.evmChainId,
+            deskAddr,
+            takerSig.signatureHex,
+            takerSig.publicKeyHex,
+          ),
+        ).toBe(true);
+      }
+    } finally {
+      await Promise.all([
+        makerA.disconnect(),
+        rivalMaker.disconnect(),
+        closeWs(takerWs),
+        closeWs(wiretapWs),
       ]);
       await relay.close();
     }

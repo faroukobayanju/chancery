@@ -13,19 +13,27 @@ import {
   Eye,
   EyeOff,
   Flame,
+  GitMerge,
   KeyRound,
   Layers,
   Lock,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   RotateCcw,
   Shield,
   ShieldCheck,
   Shuffle,
+  Sparkles,
   Zap,
 } from 'lucide-react';
-import type { MakerDirectoryEntry, TokenSymbol, TrancheEscrowState } from '@qoredark/shared';
+import type {
+  MakerDirectoryEntry,
+  NettingCalculation,
+  TokenSymbol,
+  TrancheEscrowState,
+} from '@qoredark/shared';
 import {
   TOKEN_LIST,
   explorerTxUrl,
@@ -43,6 +51,7 @@ import {
   validateChunkBps,
   validateMinBlockInterval,
   type DecryptedDeskQuote,
+  type NettedBatchQueueEntry,
   type OnchainRoomInfo,
   type SettledTradeReceipt,
   type SlashedBondReceipt,
@@ -107,6 +116,12 @@ export interface RfqDeskProps {
   onReleaseTranche: (escrowId: Hex) => Promise<void>;
   onAdvanceDemoBlocks: (blocks: bigint) => void;
   onRefreshBlock: () => Promise<void>;
+  nettingQueue: NettedBatchQueueEntry[];
+  nettingCalculation: NettingCalculation | null;
+  isStagingNettingSample: boolean;
+  onQueueQuoteForNetting: (quoteEntry: DecryptedDeskQuote) => void;
+  onOpenNettingDrawer: () => void;
+  onStageOffsettingSample: () => Promise<void>;
   onSimulateRogueAndSlash: (params: {
     takerTokenSymbol: TokenSymbol;
     makerTokenSymbol: TokenSymbol;
@@ -149,6 +164,12 @@ export function RfqDesk({
   onReleaseTranche,
   onAdvanceDemoBlocks,
   onRefreshBlock,
+  nettingQueue,
+  nettingCalculation,
+  isStagingNettingSample,
+  onQueueQuoteForNetting,
+  onOpenNettingDrawer,
+  onStageOffsettingSample,
   onSimulateRogueAndSlash,
   onRestockVanguard,
 }: RfqDeskProps) {
@@ -158,7 +179,7 @@ export function RfqDesk({
   const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
 
   // Layer 2: Settlement Mode & Split-Tranche Stealth Escrow Config
-  const [settlementMode, setSettlementMode] = useState<'instant' | 'tranche'>('instant');
+  const [settlementMode, setSettlementMode] = useState<'instant' | 'tranche' | 'netted'>('instant');
   const [chunkBps, setChunkBps] = useState<number[]>([3500, 4000, 2500]);
   const [minBlockIntervalInput, setMinBlockIntervalInput] = useState<string>('2');
   const [takerStealthRecipient, setTakerStealthRecipient] = useState<string>('');
@@ -695,16 +716,67 @@ export function RfqDesk({
                         {formatTokenAmount(q.takerAmount, takerDec, 4)} {takerCfg?.symbol ?? ''}
                       </strong>
                     </span>
-                    <span className="text-[10px] text-[#586984]">
-                      qHash {shortHex(entry.verified.quoteHash, 6, 4)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-[#586984]">
+                        qHash {shortHex(entry.verified.quoteHash, 6, 4)}
+                      </span>
+                      {(() => {
+                        const qHashLower = entry.verified.quoteHash.toLowerCase();
+                        const alreadyQueued = nettingQueue.some(
+                          (item) => item.quoteEntry.verified.quoteHash.toLowerCase() === qHashLower,
+                        );
+                        const firstQueued = nettingQueue[0]?.quoteEntry.verified.quote;
+                        const compatible =
+                          !firstQueued ||
+                          (firstQueued.maker.toLowerCase() === q.maker.toLowerCase() &&
+                            firstQueued.roomId === q.roomId &&
+                            firstQueued.roomEpoch === q.roomEpoch);
+
+                        return (
+                          <button
+                            type="button"
+                            disabled={isConsumed || alreadyQueued || !compatible}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onQueueQuoteForNetting(entry);
+                            }}
+                            title={
+                              alreadyQueued
+                                ? 'Already queued in Netted Batch'
+                                : !compatible
+                                  ? 'Same Maker & Room required for bilateral netting'
+                                  : 'Add quote to bilateral Netted Batch'
+                            }
+                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition ${
+                              alreadyQueued
+                                ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                                : 'border-[#1E2A40] bg-[#0F1623] text-[#8899B4] hover:border-cyan-500/40 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40'
+                            }`}
+                          >
+                            {alreadyQueued ? (
+                              <>
+                                <Check className="h-2.5 w-2.5" />
+                                Queued
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="h-2.5 w-2.5" />
+                                Queue
+                              </>
+                            )}
+                          </button>
+                        );
+                      })()}
+                    </div>
                   </div>
                 </div>
               );
             })}
+          </div>
+        )}
 
-            {selectedQuote && (
-              <div className="mt-3 space-y-3 rounded border border-[#1E2A40] bg-[#0B0F17] p-3">
+        {(selectedQuote || activeAddress) && (
+          <div className="mt-3 space-y-3 rounded border border-[#1E2A40] bg-[#0B0F17] p-3">
                 {/* Settlement Mode Selector */}
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -712,11 +784,12 @@ export function RfqDesk({
                       4. Settlement Mode
                     </div>
                     <p className="text-[11px] text-[#8899B4]">
-                      Choose single-block vault DvP or unequal time-spaced stealth tranche payouts.
+                      Choose atomic DvP, time-spaced stealth tranches, or dual-signed netted epoch
+                      clearing.
                     </p>
                   </div>
 
-                  <div className="flex gap-1.5 rounded-md border border-[#1E2A40] bg-[#070B12] p-1">
+                  <div className="flex flex-wrap gap-1.5 rounded-md border border-[#1E2A40] bg-[#070B12] p-1">
                     <button
                       type="button"
                       onClick={() => setSettlementMode('instant')}
@@ -741,27 +814,116 @@ export function RfqDesk({
                       <Layers className="h-3.5 w-3.5" />
                       Split Tranche
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettlementMode('netted')}
+                      className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
+                        settlementMode === 'netted'
+                          ? 'border border-purple-500/40 bg-purple-500/20 text-purple-200'
+                          : 'border border-transparent text-[#8899B4] hover:text-[#E6EDF7]'
+                      }`}
+                    >
+                      <GitMerge className="h-3.5 w-3.5" />
+                      Netted Batch
+                      {nettingQueue.length > 0 && (
+                        <span className="rounded bg-purple-500/30 px-1.5 py-0.5 font-mono text-[10px] font-bold text-purple-100">
+                          {nettingQueue.length}
+                        </span>
+                      )}
+                    </button>
                   </div>
                 </div>
 
                 {settlementMode === 'instant' ? (
-                  <button
-                    type="button"
-                    disabled={
-                      isSettling ||
-                      consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
-                    }
-                    onClick={() => onExecuteAtomicDvp(selectedQuote)}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded bg-cyan-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-[#070B12] shadow transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Zap className="h-4 w-4" />
-                    {isSettling
-                      ? 'Anchoring Audit Bundle & Executing Atomic DvP...'
-                      : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
-                        ? `Quote Consumed (${selectedQuote.deskName})`
-                        : `Execute Atomic DvP with ${selectedQuote.deskName}`}
-                  </button>
-                ) : (
+                  selectedQuote ? (
+                    <button
+                      type="button"
+                      disabled={
+                        isSettling ||
+                        consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
+                      }
+                      onClick={() => onExecuteAtomicDvp(selectedQuote)}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded bg-cyan-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-[#070B12] shadow transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Zap className="h-4 w-4" />
+                      {isSettling
+                        ? 'Anchoring Audit Bundle & Executing Atomic DvP...'
+                        : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
+                          ? `Quote Consumed (${selectedQuote.deskName})`
+                          : `Execute Atomic DvP with ${selectedQuote.deskName}`}
+                    </button>
+                  ) : (
+                    <p className="border-t border-[#1E2A40] pt-3 text-xs text-[#8899B4]">
+                      Broadcast a sealed RFQ above and select a quote to execute Instant DvP, or
+                      switch to{' '}
+                      <button
+                        type="button"
+                        onClick={() => setSettlementMode('netted')}
+                        className="font-semibold text-purple-300 underline"
+                      >
+                        Netted Batch
+                      </button>{' '}
+                      to stage multi-fill epoch netting.
+                    </p>
+                  )
+                ) : settlementMode === 'netted' ? (
+                  <div className="space-y-3 border-t border-[#1E2A40] pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E2A40] bg-[#0F1623] p-3 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="font-semibold text-[#E6EDF7]">
+                          Bilateral Multi-Fill Netted Epoch Queue ({nettingQueue.length} / 64)
+                        </div>
+                        <p className="font-mono text-[11px] text-[#8899B4]">
+                          {nettingCalculation
+                            ? `${nettingCalculation.fillCount} fills (${nettingCalculation.grossLegCount} gross legs) → ${nettingCalculation.netDeltaCount} net delta${nettingCalculation.netDeltaCount === 1 ? '' : 's'} · 0 fill prices in calldata`
+                            : 'Queue 2+ quotes from the same Maker (e.g. opposite-direction RFQs) or stage 3 offsetting fills.'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {selectedQuote && (
+                          <button
+                            type="button"
+                            disabled={
+                              consumedQuoteHashes.has(
+                                selectedQuote.verified.quoteHash.toLowerCase(),
+                              ) ||
+                              nettingQueue.some(
+                                (item) =>
+                                  item.quoteEntry.verified.quoteHash.toLowerCase() ===
+                                  selectedQuote.verified.quoteHash.toLowerCase(),
+                              )
+                            }
+                            onClick={() => onQueueQuoteForNetting(selectedQuote)}
+                            className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[11px] text-cyan-200 hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Queue Selected Quote
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!activeAddress || isStagingNettingSample}
+                          onClick={() => void onStageOffsettingSample()}
+                          className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 font-mono text-[11px] text-emerald-300 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {isStagingNettingSample
+                            ? 'Staging 3 Fills...'
+                            : 'Stage 3 Offsetting Fills (+10 / -6 / +2 fETH)'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={onOpenNettingDrawer}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded bg-purple-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow transition hover:bg-purple-400"
+                    >
+                      <GitMerge className="h-4 w-4" />
+                      Open Netted Epoch Clearing Drawer ({nettingQueue.length} Queued)
+                    </button>
+                  </div>
+                ) : selectedQuote ? (
                   <div className="space-y-3 border-t border-[#1E2A40] pt-3">
                     {/* Tranche Count + Randomize */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1036,10 +1198,21 @@ export function RfqDesk({
                             : `Open Split-Tranche Escrow (${chunkBps.length} Chunks) with ${selectedQuote.deskName}`}
                     </button>
                   </div>
+                ) : (
+                  <p className="border-t border-[#1E2A40] pt-3 text-xs text-[#8899B4]">
+                    Broadcast a sealed RFQ above and select a quote to configure Instant DvP or
+                    Split-Tranche Escrow, or switch to{' '}
+                    <button
+                      type="button"
+                      onClick={() => setSettlementMode('netted')}
+                      className="font-semibold text-purple-300 underline"
+                    >
+                      Netted Batch
+                    </button>{' '}
+                    to stage multi-fill epoch netting.
+                  </p>
                 )}
               </div>
-            )}
-          </div>
         )}
       </div>
 
@@ -1321,9 +1494,15 @@ export function RfqDesk({
             <span>
               {lastSettledReceipt.settlementMode === 'tranche'
                 ? 'Opened Split-Tranche Escrow with '
-                : 'Settled atomic DvP with '}
+                : lastSettledReceipt.settlementMode === 'netted'
+                  ? 'Settled Netted Epoch Batch with '
+                  : 'Settled atomic DvP with '}
               <strong>{lastSettledReceipt.winningQuote.deskName}</strong> —{' '}
-              {lastSettledReceipt.settlementMode === 'tranche' ? 'Escrow ID ' : 'Trade ID '}
+              {lastSettledReceipt.settlementMode === 'tranche'
+                ? 'Escrow ID '
+                : lastSettledReceipt.settlementMode === 'netted'
+                  ? 'Batch ID '
+                  : 'Trade ID '}
               <span className="font-mono">{shortHex(lastSettledReceipt.tradeId, 6, 4)}</span>
             </span>
           </div>

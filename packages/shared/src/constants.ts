@@ -110,11 +110,15 @@ export const PROTOCOL_CONSTANTS = {
   maxTranches: 5,
   minTrancheBlockInterval: 1n,
   maxTrancheBlockInterval: 1000n,
+  maxNettedDeltas: 16,
+  minNettedFills: 2,
+  maxNettedFills: 64,
   auditorBundleTtlSeconds: 86_400,
   openRoomId: 0n,
   rfqSealPurpose: 'qoredark-rfq-v1',
   quoteSealPurpose: 'qoredark-quote-v1',
   auditSealPurpose: 'qoredark-audit-v1',
+  nettingSealPurpose: 'qoredark-netting-v1',
 } as const;
 
 /**

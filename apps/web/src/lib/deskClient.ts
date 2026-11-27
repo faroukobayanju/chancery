@@ -20,20 +20,33 @@ import {
   TOKENS,
   buildAndSealAuditBundle,
   computeKemKeyHash,
+  computeNetDeltas,
   computeTradeId,
   deserializeEnvelope,
   deserializeQuoteEnvelope,
+  hashNettedBatch,
+  hashQuote,
+  sealNettingEnvelope,
   sealRfqEnvelope,
   serializeEnvelope,
   serializeKemRecipient,
   signAndSealQuote,
+  signNettedBatch,
   unsealAndVerifyQuote,
+  unsealNettingEnvelope,
   unsealRfqEnvelope,
   verifyAndUnsealAuditBundle,
+  verifyNettedBatchSignature,
   type AuditBundlePayload,
+  type AuditQuoteRecord,
   type KemRecipient,
   type KemSecretKey,
   type MakerDirectoryEntry,
+  type NetDelta,
+  type NettedEpochBatch,
+  type NettingCalculation,
+  type NettingCosignPayload,
+  type NettingProposalPayload,
   type OnchainTrancheEscrow,
   type Quote,
   type RelayWsMessage,
@@ -41,10 +54,12 @@ import {
   type SealedEnvelope,
   type SealedQuoteEnvelope,
   type SerializedSealedEnvelope,
+  type SettlementMode,
   type TokenSymbol,
   type TrancheConfig,
   type VerifiedQuote,
 } from '@qoredark/shared';
+import { pqVerify } from '@qorechain/qoresign';
 import {
   DEFAULT_DESK_ADDRESS,
   SANDBOX_MAKER_SEEDS,
@@ -123,8 +138,30 @@ export interface SettledTradeReceipt {
   auditBundleHash: Hex;
   txHash?: Hex;
   mode: 'onchain' | 'sandbox';
-  settlementMode?: 'instant' | 'tranche';
+  settlementMode?: SettlementMode;
   winningQuote: DecryptedDeskQuote;
+  settledAtMs: number;
+}
+
+export interface NettedBatchQueueEntry {
+  id: string;
+  quoteEntry: DecryptedDeskQuote;
+  rfq: RfqPayload;
+  allQuotesFromRound: AuditQuoteRecord[];
+}
+
+export interface NettedBatchReceipt {
+  batchId: Hex;
+  batchHash: Hex;
+  auditBundleHash: Hex;
+  fillCount: number;
+  deltaCount: number;
+  deltas: NetDelta[];
+  partyA: Address;
+  partyB: Address;
+  deskName: string;
+  txHash?: Hex;
+  mode: 'onchain' | 'sandbox';
   settledAtMs: number;
 }
 
@@ -1398,6 +1435,284 @@ export async function executeReleaseTranche(
     blockNumber: receipt.blockNumber,
     releasedCount: Number(releasedEvent.releasedCount),
     totalTranches: Number(releasedEvent.totalTranches),
+  };
+}
+
+export async function readDeskPqcKeyHash(
+  publicClient: PublicClient,
+  deskAddress: Address,
+  party: Address,
+): Promise<Hex> {
+  return (await publicClient.readContract({
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'deskPqcKeyHash',
+    args: [getAddress(party)],
+  })) as Hex;
+}
+
+export async function registerDeskPqcKeyTx(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  pubKeyHex: Hex,
+): Promise<Hex> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const txHash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'registerDeskPqcKey',
+    args: [pubKeyHex],
+  });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`registerDeskPqcKey transaction reverted (${txHash})`);
+  }
+  return txHash;
+}
+
+export async function executeSettleNettedEpoch(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  batch: NettedEpochBatch,
+  sigA: Hex,
+  pubKeyA: Hex,
+  sigB: Hex,
+  pubKeyB: Hex,
+): Promise<{
+  txHash: Hex;
+  batchId: Hex;
+  blockNumber: bigint;
+  fillCount: number;
+  deltaCount: number;
+}> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const desk = getAddress(deskAddress);
+
+  const txHash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: desk,
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'settleNettedEpoch',
+    args: [batch, sigA, pubKeyA, sigB, pubKeyB],
+  });
+
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`settleNettedEpoch transaction reverted (${txHash})`);
+  }
+
+  const logs = parseEventLogs({
+    abi: QORE_DARK_DESK_ABI,
+    logs: receipt.logs,
+    eventName: 'NettedEpochSettled',
+  });
+
+  const settledEvent = logs[0]?.args;
+  if (!settledEvent) {
+    throw new Error(`NettedEpochSettled event log missing from receipt (${txHash})`);
+  }
+  if (settledEvent.batchId.toLowerCase() !== batch.batchId.toLowerCase()) {
+    throw new Error(
+      `NettedEpochSettled batchId mismatch: expected ${batch.batchId}, got ${settledEvent.batchId}`,
+    );
+  }
+
+  return {
+    txHash,
+    batchId: settledEvent.batchId,
+    blockNumber: receipt.blockNumber,
+    fillCount: Number(settledEvent.fillCount),
+    deltaCount: Number(settledEvent.deltaCount),
+  };
+}
+
+export function validateDemoNettedSettlement(
+  batch: NettedEpochBatch,
+  balances: readonly VaultTokenBalances[],
+  quoteHashes: readonly Hex[],
+  consumedQuoteHashes: ReadonlySet<string>,
+): void {
+  for (const qHash of quoteHashes) {
+    assertQuoteNotConsumed(qHash, consumedQuoteHashes);
+  }
+  const partyALower = getAddress(batch.partyA).toLowerCase();
+  for (const d of batch.deltas) {
+    if (getAddress(d.from).toLowerCase() === partyALower) {
+      const tokCfg = getTokenByAddress(d.token);
+      const row = tokCfg ? balances.find((b) => b.symbol === tokCfg.symbol) : undefined;
+      if (!tokCfg || !row || row.vaultBalance < d.amount) {
+        throw new Error(
+          `Insufficient DarkVault ${tokCfg?.symbol ?? d.token} balance for net outflow`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Local PQC Sandbox Maker co-signing: seals the `netting-propose` envelope with ML-KEM-1024,
+ * unseals as the target Sandbox Maker, verifies every quote's ML-DSA-87 signature and exact
+ * `computeNetDeltas` parity, co-signs `hashNettedBatch` with the Maker's real ML-DSA-87 key,
+ * and returns a sealed `netting-cosign` envelope verified by the Taker.
+ */
+export async function cosignNettedBatchWithSandboxMaker(
+  proposal: NettingProposalPayload,
+  takerKemKeys: KemSecretKey,
+  chainId: number,
+  deskAddress: Address,
+  auditorKemRecipient?: KemRecipient,
+): Promise<{
+  proposalEnvelope: SealedEnvelope;
+  cosignEnvelope: SealedEnvelope;
+  cosign: NettingCosignPayload;
+}> {
+  const targetPartyB = getAddress(proposal.batch.partyB).toLowerCase();
+  const matchedProfile = SANDBOX_MAKER_PROFILES.find(
+    (p) => deriveDeterministicIdentity(p.seedLabel).address.toLowerCase() === targetPartyB,
+  );
+  if (!matchedProfile) {
+    throw new Error(`No sandbox Maker identity found for partyB ${proposal.batch.partyB}`);
+  }
+  const makerId = deriveDeterministicIdentity(matchedProfile.seedLabel);
+  const auditor = proposal.batch.roomId !== 0n ? auditorKemRecipient : undefined;
+
+  const proposalEnvelope = await sealNettingEnvelope(
+    proposal,
+    [makerId.kemRecipient],
+    auditor,
+  );
+
+  const expectedEpoch =
+    proposal.batch.roomId === 0n ? undefined : proposal.batch.roomEpoch;
+  const unsealedProposal = await unsealNettingEnvelope(
+    proposalEnvelope,
+    makerId.kemKeys,
+    expectedEpoch,
+  );
+  if (unsealedProposal.kind !== 'netting-propose') {
+    throw new Error('Unexpected payload kind while unsealing sandbox netting proposal');
+  }
+
+  const batch = unsealedProposal.batch;
+  const nowSec = BigInt(Math.floor(Date.now() / 1000));
+  if (batch.deadline <= nowSec) {
+    throw new Error('Netted batch deadline expired');
+  }
+  if (unsealedProposal.quotes.length !== batch.fillCount) {
+    throw new Error('Netted batch fillCount mismatch');
+  }
+
+  for (let i = 0; i < unsealedProposal.quotes.length; i++) {
+    const rec = unsealedProposal.quotes[i];
+    const q = rec.quote;
+    if (getAddress(q.maker).toLowerCase() !== makerId.address.toLowerCase()) {
+      throw new Error(`Quote #${i} maker mismatch`);
+    }
+    if (getAddress(q.taker).toLowerCase() !== getAddress(batch.partyA).toLowerCase()) {
+      throw new Error(`Quote #${i} taker mismatch`);
+    }
+    const qHash = hashQuote(chainId, deskAddress, q);
+    if (qHash.toLowerCase() !== rec.quoteHash.toLowerCase()) {
+      throw new Error(`Quote #${i} hash mismatch`);
+    }
+    if (
+      !pqVerify(
+        makerId.pqcKeys.publicKey,
+        hexToBytes(qHash),
+        hexToBytes(rec.makerSignatureHex),
+      )
+    ) {
+      throw new Error(`Quote #${i} failed Maker ML-DSA-87 verification`);
+    }
+  }
+
+  const expectedCalc: NettingCalculation = computeNetDeltas(
+    unsealedProposal.quotes.map((r) => r.quote),
+    batch.partyA,
+    batch.partyB,
+  );
+  if (expectedCalc.deltas.length !== batch.deltas.length) {
+    throw new Error('Netted deltas count mismatch in sandbox co-sign verification');
+  }
+  for (let i = 0; i < expectedCalc.deltas.length; i++) {
+    const exp = expectedCalc.deltas[i];
+    const act = batch.deltas.find(
+      (d) => d.token.toLowerCase() === exp.token.toLowerCase(),
+    );
+    if (
+      !act ||
+      getAddress(act.from).toLowerCase() !== getAddress(exp.from).toLowerCase() ||
+      getAddress(act.to).toLowerCase() !== getAddress(exp.to).toLowerCase() ||
+      act.amount !== exp.amount
+    ) {
+      throw new Error(`Netted delta mismatch for token ${exp.token}`);
+    }
+  }
+
+  const signed = signNettedBatch(
+    batch,
+    chainId,
+    deskAddress,
+    makerId.pqcKeys.secretKey,
+    makerId.pqcKeys.publicKey,
+  );
+
+  const cosignPayload: NettingCosignPayload = {
+    version: 1,
+    kind: 'netting-cosign',
+    batchId: batch.batchId,
+    roomId: batch.roomId,
+    roomEpoch: batch.roomEpoch,
+    batchHash: signed.batchHash,
+    partyA: getAddress(batch.partyA),
+    partyB: makerId.address,
+    makerSignatureHex: signed.signatureHex,
+    makerPublicKeyHex: signed.publicKeyHex,
+    createdAt: Math.floor(Date.now() / 1000),
+  };
+
+  const cosignEnvelope = await sealNettingEnvelope(
+    cosignPayload,
+    [unsealedProposal.takerKemRecipient],
+    auditor,
+  );
+
+  const unsealedCosign = await unsealNettingEnvelope(
+    cosignEnvelope,
+    takerKemKeys,
+    expectedEpoch,
+  );
+  if (unsealedCosign.kind !== 'netting-cosign') {
+    throw new Error('Unexpected payload kind in sandbox co-sign response');
+  }
+
+  const expectedBatchHash = hashNettedBatch(chainId, deskAddress, batch);
+  if (unsealedCosign.batchHash.toLowerCase() !== expectedBatchHash.toLowerCase()) {
+    throw new Error('Maker co-signature batchHash mismatch');
+  }
+  if (
+    !verifyNettedBatchSignature(
+      batch,
+      chainId,
+      deskAddress,
+      unsealedCosign.makerSignatureHex,
+      unsealedCosign.makerPublicKeyHex,
+    )
+  ) {
+    throw new Error('Maker ML-DSA-87 co-signature failed verification');
+  }
+
+  return {
+    proposalEnvelope,
+    cosignEnvelope,
+    cosign: unsealedCosign,
   };
 }
 

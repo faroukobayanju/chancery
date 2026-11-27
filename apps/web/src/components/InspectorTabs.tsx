@@ -417,7 +417,10 @@ export function InspectorTabs({
                             ? 'bg-amber-500/20 text-amber-300'
                             : evt.channel === 'audit'
                               ? 'bg-cyan-500/20 text-cyan-300'
-                              : 'bg-emerald-500/20 text-emerald-300'
+                              : evt.channel === 'netting-propose' ||
+                                  evt.channel === 'netting-cosign'
+                                ? 'bg-purple-500/20 text-purple-300'
+                                : 'bg-emerald-500/20 text-emerald-300'
                         }`}
                       >
                         {evt.channel}
@@ -536,6 +539,16 @@ export function InspectorTabs({
                     </div>
                   </div>
                 </div>
+
+                {auditInspection.bundle.settlementMode === 'netted' && (
+                  <div className="rounded border border-purple-500/35 bg-purple-500/10 p-2.5 font-mono text-[11px] text-purple-200">
+                    <span className="font-bold">NETTED EPOCH AUDIT:</span>{' '}
+                    {auditInspection.bundle.allQuotes.filter((q) => q.selected).length} itemized
+                    off-chain fills anchored under batch{' '}
+                    {shortHex(auditInspection.bundle.tradeId ?? auditInspection.bundle.rfq.rfqId, 6, 4)}{' '}
+                    (hidden from public EVM calldata)
+                  </div>
+                )}
 
                 <div className="overflow-x-auto rounded border border-[#1E2A40] bg-[#0B0F17]">
                   <table className="w-full text-left text-xs">

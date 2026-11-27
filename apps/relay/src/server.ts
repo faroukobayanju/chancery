@@ -37,6 +37,8 @@ export type RelayInboundMessage =
   | RelayWsMessage
   | { type: 'rfq:broadcast'; envelope: SerializedSealedEnvelope; expiresAt?: number }
   | { type: 'quote:deliver'; envelope: SerializedSealedEnvelope; expiresAt?: number }
+  | { type: 'netting:propose'; envelope: SerializedSealedEnvelope; expiresAt?: number }
+  | { type: 'netting:cosign'; envelope: SerializedSealedEnvelope; expiresAt?: number }
   | { type: 'taker:register'; taker?: string; takerAddress?: string; kemKeyHash?: string }
   | { type: 'wiretap:subscribe'; enabled?: boolean };
 
@@ -75,6 +77,12 @@ interface SocketSession {
 }
 
 interface StoredRfqRecord {
+  takerSocket: WebSocket;
+  envelope: SerializedSealedEnvelope;
+  expiresAtMs: number;
+}
+
+interface StoredNettingProposalRecord {
   takerSocket: WebSocket;
   envelope: SerializedSealedEnvelope;
   expiresAtMs: number;
@@ -211,6 +219,7 @@ export async function createRelayServer(
 
   const sessions = new Map<WebSocket, SocketSession>();
   const activeRfqs = new Map<string, StoredRfqRecord>();
+  const activeNettingProposals = new Map<string, StoredNettingProposalRecord>();
   const auditBundles = new Map<string, StoredAuditRecord>();
   const wiretapBuffer: WiretapEvent[] = [];
 
@@ -218,6 +227,11 @@ export async function createRelayServer(
     for (const [id, record] of activeRfqs.entries()) {
       if (record.expiresAtMs <= nowMs) {
         activeRfqs.delete(id);
+      }
+    }
+    for (const [batchId, record] of activeNettingProposals.entries()) {
+      if (record.expiresAtMs <= nowMs) {
+        activeNettingProposals.delete(batchId);
       }
     }
     for (const [tradeId, record] of auditBundles.entries()) {
@@ -676,6 +690,193 @@ export async function createRelayServer(
           }
 
           emitWiretap('quote', msg.envelope, nowMs);
+          return;
+        }
+
+        case 'netting:propose': {
+          let envelopeMeta;
+          try {
+            envelopeMeta = deserializeEnvelope(msg.envelope);
+          } catch (err) {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'INVALID_ENVELOPE',
+              message: err instanceof Error ? err.message : 'Invalid netting proposal envelope',
+            });
+            return;
+          }
+          if (envelopeMeta.kind !== 'netting-propose') {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'INVALID_ENVELOPE',
+              message: `Expected netting-propose envelope, got ${envelopeMeta.kind}`,
+            });
+            return;
+          }
+          if (msg.envelope.recipientKeyHashes.length === 0) {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'INVALID_ENVELOPE',
+              message: 'Netting proposal must target a specific Maker recipient',
+            });
+            return;
+          }
+
+          const expiresAtMs = computeExpiryMs(
+            msg as unknown as Record<string, unknown>,
+            msg.envelope,
+            rfqQuoteTtlMs,
+            nowMs,
+          );
+          if (expiresAtMs <= nowMs) {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'EXPIRED_MESSAGE',
+              message: 'Netting proposal envelope is expired',
+            });
+            return;
+          }
+
+          const batchIdLower = msg.envelope.envelopeId.toLowerCase();
+          const existingProposal = activeNettingProposals.get(batchIdLower);
+          if (existingProposal) {
+            if (existingProposal.expiresAtMs <= nowMs) {
+              activeNettingProposals.delete(batchIdLower);
+            } else if (
+              existingProposal.takerSocket !== ws &&
+              existingProposal.takerSocket.readyState === WebSocket.OPEN
+            ) {
+              sendJson(ws, {
+                type: 'relay:error',
+                code: 'DUPLICATE_BATCH_ID',
+                message: 'Batch ID is already active on another session',
+              });
+              return;
+            }
+          }
+
+          if (!activeNettingProposals.has(batchIdLower)) {
+            sweepExpired(nowMs);
+            if (activeNettingProposals.size >= maxActiveRfqs) {
+              sendJson(ws, {
+                type: 'relay:error',
+                code: 'RELAY_AT_CAPACITY',
+                message: 'Active netting proposal store is at capacity',
+              });
+              return;
+            }
+          }
+
+          activeNettingProposals.set(batchIdLower, {
+            takerSocket: ws,
+            envelope: msg.envelope,
+            expiresAtMs,
+          });
+
+          const targetKeyHashes = new Set(
+            msg.envelope.recipientKeyHashes.map((h) => h.toLowerCase()),
+          );
+          const forwardEncoded = JSON.stringify({
+            type: 'netting:propose',
+            envelope: msg.envelope,
+          } satisfies RelayWsMessage);
+
+          for (const target of sessions.values()) {
+            if (!target.maker || target.ws.readyState !== WebSocket.OPEN) continue;
+            const roomMatch =
+              target.maker.supportedRoomIds.length === 0 ||
+              target.maker.supportedRoomIds.includes(msg.envelope.roomId);
+            if (!roomMatch) continue;
+            if (!targetKeyHashes.has(target.maker.kemKeyHash.toLowerCase())) continue;
+            target.ws.send(forwardEncoded);
+          }
+
+          emitWiretap('netting-propose', msg.envelope, nowMs);
+          return;
+        }
+
+        case 'netting:cosign': {
+          let envelopeMeta;
+          try {
+            envelopeMeta = deserializeEnvelope(msg.envelope);
+          } catch (err) {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'INVALID_ENVELOPE',
+              message: err instanceof Error ? err.message : 'Invalid netting cosign envelope',
+            });
+            return;
+          }
+          if (envelopeMeta.kind !== 'netting-cosign') {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'INVALID_ENVELOPE',
+              message: `Expected netting-cosign envelope, got ${envelopeMeta.kind}`,
+            });
+            return;
+          }
+          if (msg.envelope.recipientKeyHashes.length === 0) {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'INVALID_ENVELOPE',
+              message: 'Netting cosign must target a specific Taker recipient',
+            });
+            return;
+          }
+
+          const expiresAtMs = computeExpiryMs(
+            msg as unknown as Record<string, unknown>,
+            msg.envelope,
+            rfqQuoteTtlMs,
+            nowMs,
+          );
+          if (expiresAtMs <= nowMs) {
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'EXPIRED_MESSAGE',
+              message: 'Netting cosign envelope is expired',
+            });
+            return;
+          }
+
+          const batchIdLower = msg.envelope.envelopeId.toLowerCase();
+          const proposalRecord = activeNettingProposals.get(batchIdLower);
+          if (proposalRecord && proposalRecord.expiresAtMs <= nowMs) {
+            activeNettingProposals.delete(batchIdLower);
+            sendJson(ws, {
+              type: 'relay:error',
+              code: 'EXPIRED_MESSAGE',
+              message: 'Referenced netting proposal has expired',
+            });
+            return;
+          }
+
+          const targetRecipients = new Set(
+            msg.envelope.recipientKeyHashes.map((h) => h.toLowerCase()),
+          );
+          const recipientSockets = new Set<WebSocket>();
+          if (proposalRecord && proposalRecord.takerSocket.readyState === WebSocket.OPEN) {
+            recipientSockets.add(proposalRecord.takerSocket);
+          }
+          for (const candidate of sessions.values()) {
+            if (
+              candidate.ws.readyState === WebSocket.OPEN &&
+              candidate.takerKemKeyHash &&
+              targetRecipients.has(candidate.takerKemKeyHash)
+            ) {
+              recipientSockets.add(candidate.ws);
+            }
+          }
+
+          const deliverEncoded = JSON.stringify({
+            type: 'netting:cosign',
+            envelope: msg.envelope,
+          } satisfies RelayWsMessage);
+          for (const targetWs of recipientSockets) {
+            targetWs.send(deliverEncoded);
+          }
+
+          emitWiretap('netting-cosign', msg.envelope, nowMs);
           return;
         }
 

@@ -538,6 +538,369 @@ contract QoreDarkDeskLayer2Test is Test {
         desk.openTrancheEscrow(quoteB, sigB, makerPubKey, keccak256("audit-room1-b"), takerStealth, maker, chunkBps, 2);
     }
 
+    function test_SettleNettedEpochVerifiesDualMlDsa87AndMovesOnlyNetDelta() public {
+        // Party A (Taker) holds only 6 fETH (< 12 fETH gross) and 0 fUSD (< 19,100 fUSD gross).
+        // Party B (Maker) holds only 19,400 fUSD (< 38,500 fUSD gross) and 0 fETH (< 6 fETH gross).
+        // 3 off-chain fills (+10 fETH/-32,000 fUSD, -6 fETH/+19,100 fUSD, +2 fETH/-6,500 fUSD)
+        // net down to exactly 2 NetDeltas: A->B 6 fETH and B->A 19,400 fUSD.
+        vm.startPrank(taker);
+        fEth.approve(address(desk), 6 ether);
+        desk.deposit(address(fEth), 6 ether);
+        desk.registerDeskPqcKey(takerPubKey);
+        vm.stopPrank();
+
+        vm.startPrank(maker);
+        fUsd.approve(address(desk), 19_400e6);
+        desk.deposit(address(fUsd), 19_400e6);
+        desk.registerDeskPqcKey(makerPubKey);
+        vm.stopPrank();
+
+        QoreDarkDesk.NetDelta[] memory deltas = new QoreDarkDesk.NetDelta[](2);
+        deltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 6 ether});
+        deltas[1] = QoreDarkDesk.NetDelta({token: address(fUsd), from: maker, to: taker, amount: 19_400e6});
+
+        bytes32 batchId = keccak256("netted-epoch-batch-1");
+        bytes32 auditHash = keccak256("netted-audit-bundle-v1");
+        QoreDarkDesk.NettedEpochBatch memory batch = QoreDarkDesk.NettedEpochBatch({
+            batchId: batchId,
+            roomId: 0,
+            roomEpoch: 0,
+            partyA: taker,
+            partyB: maker,
+            deadline: uint64(block.timestamp + 180),
+            nonce: 101,
+            fillCount: 3,
+            auditBundleHash: auditHash,
+            deltas: deltas
+        });
+
+        bytes32 bHash = desk.nettedBatchHash(batch);
+        bytes memory sigA = mockVerify.signMock(takerPubKey, bHash);
+        bytes memory sigB = mockVerify.signMock(makerPubKey, bHash);
+
+        vm.expectEmit(true, true, true, true);
+        emit QoreDarkDesk.NettedEpochSettled(batchId, 0, taker, maker, 3, 2, auditHash);
+
+        vm.prank(taker);
+        desk.settleNettedEpoch(batch, sigA, takerPubKey, sigB, makerPubKey);
+
+        assertTrue(desk.settledNettedBatches(batchId));
+        assertTrue(desk.usedNettedNonces(taker, 101));
+        assertTrue(desk.usedNettedNonces(maker, 101));
+        assertEq(desk.anchoredAudits(batchId), auditHash);
+
+        assertEq(desk.balances(taker, address(fEth)), 0);
+        assertEq(desk.balances(maker, address(fEth)), 6 ether);
+        assertEq(desk.balances(maker, address(fUsd)), 0);
+        assertEq(desk.balances(taker, address(fUsd)), 19_400e6);
+
+        (uint64 fills, uint64 aborts, uint256 notional) = desk.takerStats(taker);
+        assertEq(fills, 3);
+        assertEq(aborts, 0);
+        assertEq(notional, 6 ether);
+
+        // Verify fee deduction on net deltas (25 bps)
+        desk.setProtocolFee(25, feeCollector);
+        vm.startPrank(taker);
+        fEth.approve(address(desk), 4 ether);
+        desk.deposit(address(fEth), 4 ether);
+        vm.stopPrank();
+
+        vm.startPrank(maker);
+        fUsd.approve(address(desk), 10_000e6);
+        desk.deposit(address(fUsd), 10_000e6);
+        vm.stopPrank();
+
+        QoreDarkDesk.NetDelta[] memory feeDeltas = new QoreDarkDesk.NetDelta[](2);
+        feeDeltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 4 ether});
+        feeDeltas[1] = QoreDarkDesk.NetDelta({token: address(fUsd), from: maker, to: taker, amount: 10_000e6});
+
+        QoreDarkDesk.NettedEpochBatch memory feeBatch = QoreDarkDesk.NettedEpochBatch({
+            batchId: keccak256("netted-epoch-batch-fee"),
+            roomId: 0,
+            roomEpoch: 0,
+            partyA: taker,
+            partyB: maker,
+            deadline: uint64(block.timestamp + 180),
+            nonce: 102,
+            fillCount: 2,
+            auditBundleHash: keccak256("netted-audit-fee"),
+            deltas: feeDeltas
+        });
+        bytes32 feeHash = desk.nettedBatchHash(feeBatch);
+        bytes memory feeSigA = mockVerify.signMock(takerPubKey, feeHash);
+        bytes memory feeSigB = mockVerify.signMock(makerPubKey, feeHash);
+        vm.prank(maker); // either partyA or partyB may submit
+        desk.settleNettedEpoch(feeBatch, feeSigA, takerPubKey, feeSigB, makerPubKey);
+
+        uint256 ethFee = (4 ether * 25) / 10_000;
+        uint256 usdFee = (10_000e6 * 25) / 10_000;
+        assertEq(desk.balances(feeCollector, address(fEth)), ethFee);
+        assertEq(desk.balances(feeCollector, address(fUsd)), usdFee);
+        assertEq(desk.balances(maker, address(fEth)), 6 ether + (4 ether - ethFee));
+        assertEq(desk.balances(taker, address(fUsd)), 19_400e6 + (10_000e6 - usdFee));
+    }
+
+    function test_SettleNettedEpochRevertsIfEitherSignatureInvalidOrReplayed() public {
+        _fundAndBindStandard(200_000e6, 50 ether);
+        vm.prank(taker);
+        desk.registerDeskPqcKey(takerPubKey);
+
+        QoreDarkDesk.NetDelta[] memory deltas = new QoreDarkDesk.NetDelta[](2);
+        deltas[0] = QoreDarkDesk.NetDelta({token: address(fEth), from: taker, to: maker, amount: 6 ether});
+        deltas[1] = QoreDarkDesk.NetDelta({token: address(fUsd), from: maker, to: taker, amount: 19_400e6});
+
+        bytes32 batchId = keccak256("netted-reverts-batch-1");
+        bytes32 auditHash = keccak256("netted-reverts-audit");
+        QoreDarkDesk.NettedEpochBatch memory batch = QoreDarkDesk.NettedEpochBatch({
+            batchId: batchId,
+            roomId: 0,
+            roomEpoch: 0,
+            partyA: taker,
+            partyB: maker,
+            deadline: uint64(block.timestamp + 120),
+            nonce: 201,
+            fillCount: 3,
+            auditBundleHash: auditHash,
+            deltas: deltas
+        });
+
+        bytes32 bHash = desk.nettedBatchHash(batch);
+        bytes memory sigA = mockVerify.signMock(takerPubKey, bHash);
+        bytes memory sigB = mockVerify.signMock(makerPubKey, bHash);
+
+        // 1. Unauthorized caller (third party)
+        vm.prank(charlie);
+        vm.expectRevert(QoreDarkDesk.UnauthorizedCaller.selector);
+        desk.settleNettedEpoch(batch, sigA, takerPubKey, sigB, makerPubKey);
+
+        // 2. Invalid party (zero or self)
+        QoreDarkDesk.NettedEpochBatch memory badParty = _copyBatch(batch);
+        badParty.partyA = maker;
+        vm.prank(maker);
+        vm.expectRevert(QoreDarkDesk.InvalidParty.selector);
+        desk.settleNettedEpoch(badParty, sigA, takerPubKey, sigB, makerPubKey);
+
+        // 3. Invalid batchId, fillCount < 2, fillCount > 64, empty deltas, > 16 deltas
+        QoreDarkDesk.NettedEpochBatch memory zeroIdBatch = _copyBatch(batch);
+        zeroIdBatch.batchId = bytes32(0);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidNettedBatch.selector);
+        desk.settleNettedEpoch(zeroIdBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory oneFillBatch = _copyBatch(batch);
+        oneFillBatch.fillCount = 1;
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidNettedBatch.selector);
+        desk.settleNettedEpoch(oneFillBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory tooManyFillsBatch = _copyBatch(batch);
+        tooManyFillsBatch.fillCount = 65;
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidNettedBatch.selector);
+        desk.settleNettedEpoch(tooManyFillsBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory emptyDeltasBatch = _copyBatch(batch);
+        emptyDeltasBatch.deltas = new QoreDarkDesk.NetDelta[](0);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidNettedBatch.selector);
+        desk.settleNettedEpoch(emptyDeltasBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory tooManyDeltasBatch = _copyBatch(batch);
+        tooManyDeltasBatch.deltas = new QoreDarkDesk.NetDelta[](17);
+        for (uint256 i = 0; i < 17; ++i) {
+            // casting to 'uint160' is safe because 0x5000 + i < 2^16
+            // forge-lint: disable-next-line(unsafe-typecast)
+            address tok = address(uint160(0x5000 + i));
+            tooManyDeltasBatch.deltas[i] = QoreDarkDesk.NetDelta({token: tok, from: taker, to: maker, amount: 1});
+        }
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidNettedBatch.selector);
+        desk.settleNettedEpoch(tooManyDeltasBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        // 4. Zero auditBundleHash
+        QoreDarkDesk.NettedEpochBatch memory zeroAuditBatch = _copyBatch(batch);
+        zeroAuditBatch.auditBundleHash = bytes32(0);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidAuditHash.selector);
+        desk.settleNettedEpoch(zeroAuditBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        // 5. Expired & DeadlineTooFar
+        QoreDarkDesk.NettedEpochBatch memory expiredBatch = _copyBatch(batch);
+        expiredBatch.deadline = uint64(block.timestamp - 1);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.QuoteExpired.selector);
+        desk.settleNettedEpoch(expiredBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory tooFarBatch = _copyBatch(batch);
+        tooFarBatch.deadline = uint64(block.timestamp + 301);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.DeadlineTooFar.selector);
+        desk.settleNettedEpoch(tooFarBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        // 6. ZeroAmount, Third-party delta, Duplicate token
+        QoreDarkDesk.NettedEpochBatch memory zeroAmtBatch = _copyBatch(batch);
+        zeroAmtBatch.deltas[0].amount = 0;
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.ZeroAmount.selector);
+        desk.settleNettedEpoch(zeroAmtBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory thirdPartyBatch = _copyBatch(batch);
+        thirdPartyBatch.deltas[0].to = charlie;
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidNettedDelta.selector);
+        desk.settleNettedEpoch(thirdPartyBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory dupTokenBatch = _copyBatch(batch);
+        dupTokenBatch.deltas[1].token = address(fEth);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.DuplicateNettedToken.selector);
+        desk.settleNettedEpoch(dupTokenBatch, sigA, takerPubKey, sigB, makerPubKey);
+
+        // 7. Corrupted sigA or sigB or unbound key MUST revert
+        bytes memory badSigA = bytes.concat(sigA);
+        badSigA[10] ^= bytes1(0x01);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidPqcSignature.selector);
+        desk.settleNettedEpoch(batch, badSigA, takerPubKey, sigB, makerPubKey);
+
+        bytes memory badSigB = bytes.concat(sigB);
+        badSigB[10] ^= bytes1(0x01);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InvalidPqcSignature.selector);
+        desk.settleNettedEpoch(batch, sigA, takerPubKey, badSigB, makerPubKey);
+
+        bytes memory roguePubKey = _makePubKey(0x99);
+        bytes memory rogueSig = mockVerify.signMock(roguePubKey, bHash);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.UnboundPqcKey.selector);
+        desk.settleNettedEpoch(batch, rogueSig, roguePubKey, sigB, makerPubKey);
+
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.UnboundPqcKey.selector);
+        desk.settleNettedEpoch(batch, sigA, takerPubKey, rogueSig, roguePubKey);
+
+        // 8. Insufficient balance on either party
+        QoreDarkDesk.NettedEpochBatch memory underfundedBatch = _copyBatch(batch);
+        underfundedBatch.deltas[0].amount = 51 ether;
+        bytes32 ufHash = desk.nettedBatchHash(underfundedBatch);
+        bytes memory ufSigA = mockVerify.signMock(takerPubKey, ufHash);
+        bytes memory ufSigB = mockVerify.signMock(makerPubKey, ufHash);
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.InsufficientBalance.selector);
+        desk.settleNettedEpoch(underfundedBatch, ufSigA, takerPubKey, ufSigB, makerPubKey);
+
+        // 9. Institutional Room enforcement (membership, epoch, PQC readiness)
+        address[] memory members = new address[](2);
+        members[0] = maker;
+        members[1] = taker;
+        vm.prank(roomAdmin);
+        uint256 roomId = desk.createRoom(true, keccak256("auditor-kem-net"), members);
+
+        QoreDarkDesk.NettedEpochBatch memory roomBatch = _copyBatch(batch);
+        roomBatch.batchId = keccak256("netted-room1-batch");
+        roomBatch.roomId = roomId;
+        roomBatch.roomEpoch = 1;
+        bytes32 roomHash = desk.nettedBatchHash(roomBatch);
+        bytes memory roomSigA = mockVerify.signMock(takerPubKey, roomHash);
+        bytes memory roomSigB = mockVerify.signMock(makerPubKey, roomHash);
+
+        // Missing 0x0a02 PQC registration reverts PqcKeyNotRegistered
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.PqcKeyNotRegistered.selector);
+        desk.settleNettedEpoch(roomBatch, roomSigA, takerPubKey, roomSigB, makerPubKey);
+
+        mockKeyStatus.setKeyStatus(taker, true, 1, takerPubKey, true);
+        mockKeyStatus.setKeyStatus(maker, true, 1, makerPubKey, true);
+
+        // Stale room epoch reverts
+        QoreDarkDesk.NettedEpochBatch memory staleEpochBatch = _copyBatch(roomBatch);
+        staleEpochBatch.roomEpoch = 2;
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.StaleRoomEpoch.selector);
+        desk.settleNettedEpoch(staleEpochBatch, roomSigA, takerPubKey, roomSigB, makerPubKey);
+
+        // Valid institutional room settle succeeds
+        vm.prank(taker);
+        desk.settleNettedEpoch(roomBatch, roomSigA, takerPubKey, roomSigB, makerPubKey);
+
+        // 10. Replay batchId -> BatchAlreadySettled, Replay nonce -> NonceAlreadyUsed
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.BatchAlreadySettled.selector);
+        desk.settleNettedEpoch(roomBatch, roomSigA, takerPubKey, roomSigB, makerPubKey);
+
+        QoreDarkDesk.NettedEpochBatch memory replayedNonceBatch = _copyBatch(roomBatch);
+        replayedNonceBatch.batchId = keccak256("netted-room1-batch-new-id");
+        vm.prank(taker);
+        vm.expectRevert(QoreDarkDesk.NonceAlreadyUsed.selector);
+        desk.settleNettedEpoch(replayedNonceBatch, roomSigA, takerPubKey, roomSigB, makerPubKey);
+    }
+
+    function test_PinnedNettedBatchHashTestVector() public {
+        vm.chainId(9800);
+        address fixedDeskAddr = address(0x9800);
+        deployCodeTo(
+            "QoreDarkDesk.sol:QoreDarkDesk",
+            abi.encode(uint16(0), feeCollector, address(mockVerify), address(mockKeyStatus)),
+            fixedDeskAddr
+        );
+        QoreDarkDesk fixedDesk = QoreDarkDesk(fixedDeskAddr);
+
+        QoreDarkDesk.NetDelta[] memory deltas = new QoreDarkDesk.NetDelta[](2);
+        deltas[0] = QoreDarkDesk.NetDelta({
+            token: 0x02292293c13880a26242690eb70a0e42B8E91c28,
+            from: 0x2222222222222222222222222222222222222222,
+            to: 0x1111111111111111111111111111111111111111,
+            amount: 6_000_000_000_000_000_000
+        });
+        deltas[1] = QoreDarkDesk.NetDelta({
+            token: 0x97143B771D34ddb9130b807b135Ae675A5a963CA,
+            from: 0x1111111111111111111111111111111111111111,
+            to: 0x2222222222222222222222222222222222222222,
+            amount: 19_400_000_000
+        });
+
+        QoreDarkDesk.NettedEpochBatch memory batch = QoreDarkDesk.NettedEpochBatch({
+            batchId: 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+            roomId: 1,
+            roomEpoch: 2,
+            partyA: 0x2222222222222222222222222222222222222222,
+            partyB: 0x1111111111111111111111111111111111111111,
+            deadline: 1_700_000_300,
+            nonce: 42,
+            fillCount: 3,
+            auditBundleHash: 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,
+            deltas: deltas
+        });
+
+        bytes32 digest = fixedDesk.nettedBatchHash(batch);
+        bytes32 expectedPinned = 0x595e57675173e3ae29488d26298d6db35e70eea38fec0ed8790c6b53f382dcdf;
+        assertEq(digest, expectedPinned);
+        emit log_named_bytes32("PINNED_NETTED_BATCH_HASH", digest);
+    }
+
+    function _copyBatch(QoreDarkDesk.NettedEpochBatch memory src)
+        internal
+        pure
+        returns (QoreDarkDesk.NettedEpochBatch memory dst)
+    {
+        dst.batchId = src.batchId;
+        dst.roomId = src.roomId;
+        dst.roomEpoch = src.roomEpoch;
+        dst.partyA = src.partyA;
+        dst.partyB = src.partyB;
+        dst.deadline = src.deadline;
+        dst.nonce = src.nonce;
+        dst.fillCount = src.fillCount;
+        dst.auditBundleHash = src.auditBundleHash;
+        dst.deltas = new QoreDarkDesk.NetDelta[](src.deltas.length);
+        for (uint256 i = 0; i < src.deltas.length; ++i) {
+            dst.deltas[i] = QoreDarkDesk.NetDelta({
+                token: src.deltas[i].token, from: src.deltas[i].from, to: src.deltas[i].to, amount: src.deltas[i].amount
+            });
+        }
+    }
+
     function _fundAndBindStandard(uint256 makerUsd, uint256 takerEth) internal {
         vm.startPrank(maker);
         fUsd.approve(address(desk), makerUsd);

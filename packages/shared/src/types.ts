@@ -71,7 +71,7 @@ export interface SerializedRfqPayload {
   createdAt?: number;
 }
 
-export type EnvelopeKind = 'rfq' | 'quote' | 'audit';
+export type EnvelopeKind = 'rfq' | 'quote' | 'audit' | 'netting-propose' | 'netting-cosign';
 
 export interface SealedEnvelope {
   version: 1;
@@ -161,6 +161,112 @@ export interface TrancheEscrowState extends OnchainTrancheEscrow {
   openedAtMs: number;
 }
 
+export interface NetDelta {
+  token: Address;
+  from: Address;
+  to: Address;
+  amount: bigint;
+}
+
+export interface SerializedNetDelta {
+  token: Address;
+  from: Address;
+  to: Address;
+  amount: string;
+}
+
+export interface NettedEpochBatch {
+  batchId: Hex;
+  roomId: bigint;
+  roomEpoch: bigint;
+  partyA: Address;
+  partyB: Address;
+  deadline: bigint;
+  nonce: bigint;
+  fillCount: number;
+  auditBundleHash: Hex;
+  deltas: NetDelta[];
+}
+
+export interface SerializedNettedEpochBatch {
+  batchId: Hex;
+  roomId: string;
+  roomEpoch: string;
+  partyA: Address;
+  partyB: Address;
+  deadline: string;
+  nonce: string;
+  fillCount: number;
+  auditBundleHash: Hex;
+  deltas: SerializedNetDelta[];
+}
+
+export interface NettingTokenFlow {
+  token: Address;
+  grossAtoB: bigint;
+  grossBtoA: bigint;
+  netDelta: NetDelta | null;
+}
+
+export interface NettingCalculation {
+  partyA: Address;
+  partyB: Address;
+  fillCount: number;
+  grossLegCount: number;
+  netDeltaCount: number;
+  compressionRatio: number;
+  deltas: NetDelta[];
+  tokenFlows: NettingTokenFlow[];
+}
+
+export interface NettingProposalPayload {
+  version: 1;
+  kind: 'netting-propose';
+  batch: NettedEpochBatch;
+  quotes: AuditQuoteRecord[];
+  takerKemRecipient: KemRecipient;
+  createdAt: number;
+}
+
+export interface SerializedNettingProposalPayload {
+  version: 1;
+  kind: 'netting-propose';
+  batch: SerializedNettedEpochBatch;
+  quotes: SerializedAuditQuoteRecord[];
+  takerKemRecipient: SerializedKemRecipient;
+  createdAt: number;
+}
+
+export interface NettingCosignPayload {
+  version: 1;
+  kind: 'netting-cosign';
+  batchId: Hex;
+  roomId: bigint;
+  roomEpoch: bigint;
+  batchHash: Hex;
+  partyA: Address;
+  partyB: Address;
+  makerSignatureHex: Hex;
+  makerPublicKeyHex: Hex;
+  createdAt: number;
+}
+
+export interface SerializedNettingCosignPayload {
+  version: 1;
+  kind: 'netting-cosign';
+  batchId: Hex;
+  roomId: string;
+  roomEpoch: string;
+  batchHash: Hex;
+  partyA: Address;
+  partyB: Address;
+  makerSignatureHex: Hex;
+  makerPublicKeyHex: Hex;
+  createdAt: number;
+}
+
+export type NettingEnvelopePayload = NettingProposalPayload | NettingCosignPayload;
+
 export interface AuditQuoteRecord {
   quote: Quote;
   quoteHash: Hex;
@@ -184,6 +290,7 @@ export interface AuditBundlePayload {
   winningQuoteHash: Hex;
   settlementMode?: SettlementMode;
   tradeId?: Hex;
+  nettedBatch?: NettedEpochBatch;
   createdAt: number;
 }
 
@@ -196,6 +303,7 @@ export interface SerializedAuditBundlePayload {
   winningQuoteHash: Hex;
   settlementMode?: SettlementMode;
   tradeId?: Hex;
+  nettedBatch?: SerializedNettedEpochBatch;
   createdAt: number;
 }
 
@@ -218,9 +326,11 @@ export type RelayWsMessage =
   | { type: 'maker:directory'; makers: MakerDirectoryEntry[] }
   | { type: 'rfq:broadcast'; envelope: SerializedSealedEnvelope }
   | { type: 'quote:deliver'; envelope: SerializedSealedEnvelope }
+  | { type: 'netting:propose'; envelope: SerializedSealedEnvelope }
+  | { type: 'netting:cosign'; envelope: SerializedSealedEnvelope }
   | {
       type: 'wiretap:event';
-      channel: 'rfq' | 'quote' | 'audit';
+      channel: 'rfq' | 'quote' | 'audit' | 'netting-propose' | 'netting-cosign';
       envelope: SerializedSealedEnvelope;
       observedAt: number;
     }

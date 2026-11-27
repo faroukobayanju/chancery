@@ -15,21 +15,29 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { recipientOf, sealKeysFromSeed } from '@qorechain/qoreseal';
-import { pqKeyFromSeed } from '@qorechain/qoresign';
+import { pqKeyFromSeed, pqVerify } from '@qorechain/qoresign';
 import {
   CHAIN_CONFIG,
+  PROTOCOL_CONSTANTS,
   QORE_DARK_DESK_ABI,
   TOKENS,
   computeKemKeyHash,
+  computeNetDeltas,
   computePqcKeyHash,
   deserializeEnvelope,
+  hashQuote,
+  sealNettingEnvelope,
   serializeEnvelope,
   serializeKemRecipient,
   signAndSealQuote,
+  signNettedBatch,
+  unsealNettingEnvelope,
   unsealRfqEnvelope,
   type KemRecipient,
   type KemSecretKey,
   type MakerDirectoryEntry,
+  type NettingCosignPayload,
+  type NettingProposalPayload,
   type Quote,
   type RelayWsMessage,
   type RfqPayload,
@@ -152,6 +160,8 @@ export class DarkMakerClient {
   private readonly wiretapHandlers = new Set<
     (event: Extract<RelayWsMessage, { type: 'wiretap:event' }>) => void
   >();
+  private readonly cosignedBatchIds = new Set<string>();
+  private readonly nettedQuoteHashes = new Set<string>();
   private readonly evmPrivateKey?: Hex;
   private readonly rpcUrl?: string;
 
@@ -415,6 +425,175 @@ export class DarkMakerClient {
     return { quote, envelope: serialized };
   }
 
+  /**
+   * Validates an unsealed bilateral netting proposal (`quotes` all genuinely ML-DSA-87 signed by this Maker,
+   * exact `computeNetDeltas` parity with `batch.deltas`, unexpired deadlines, zero duplicate quotes/nonces),
+   * signs `hashNettedBatch` with Maker's `ML-DSA-87` key, and returns a sealed `netting:cosign` envelope.
+   */
+  async cosignNettedBatchProposal(
+    proposal: NettingProposalPayload,
+    auditorOverride?: KemRecipient,
+  ): Promise<{ cosignPayload: NettingCosignPayload; envelope: SerializedSealedEnvelope }> {
+    const batch = proposal.batch;
+    const quotes = proposal.quotes;
+    const zeroBytes32 = `0x${'00'.repeat(32)}`;
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+    if (getAddress(batch.partyB).toLowerCase() !== this.makerAddress.toLowerCase()) {
+      throw new Error(
+        `Netted batch partyB (${batch.partyB}) does not match Maker address (${this.makerAddress})`,
+      );
+    }
+    if (getAddress(batch.partyA).toLowerCase() === this.makerAddress.toLowerCase()) {
+      throw new Error('Netted batch partyA and partyB cannot be identical');
+    }
+    if (batch.batchId.toLowerCase() === zeroBytes32 || batch.auditBundleHash.toLowerCase() === zeroBytes32) {
+      throw new Error('Netted batch batchId and auditBundleHash must be non-zero');
+    }
+    if (
+      quotes.length < PROTOCOL_CONSTANTS.minNettedFills ||
+      quotes.length > PROTOCOL_CONSTANTS.maxNettedFills
+    ) {
+      throw new Error(
+        `Netted batch requires ${PROTOCOL_CONSTANTS.minNettedFills}..${PROTOCOL_CONSTANTS.maxNettedFills} fills`,
+      );
+    }
+    if (batch.fillCount !== quotes.length) {
+      throw new Error(
+        `Netted batch fillCount (${batch.fillCount}) does not match provided quotes (${quotes.length})`,
+      );
+    }
+    if (batch.deltas.length < 1 || batch.deltas.length > PROTOCOL_CONSTANTS.maxNettedDeltas) {
+      throw new Error(`Invalid netted delta count: ${batch.deltas.length}`);
+    }
+    if (batch.deadline <= nowSec) {
+      throw new Error('Netted batch deadline has already expired');
+    }
+    if (batch.deadline > nowSec + BigInt(PROTOCOL_CONSTANTS.maxQuoteTtlSeconds)) {
+      throw new Error('Netted batch deadline exceeds MAX_QUOTE_TTL');
+    }
+    if (this.cosignedBatchIds.has(batch.batchId.toLowerCase())) {
+      throw new Error(`Netted batch ${batch.batchId} has already been co-signed`);
+    }
+
+    const partyALower = getAddress(batch.partyA).toLowerCase();
+    const seenQuoteHashes = new Set<string>();
+    const seenNonces = new Set<bigint>();
+
+    for (let i = 0; i < quotes.length; i++) {
+      const rec = quotes[i];
+      const q = rec.quote;
+      if (getAddress(q.maker).toLowerCase() !== this.makerAddress.toLowerCase()) {
+        throw new Error(`Quoted fill #${i} belongs to ${q.maker}, not ${this.makerAddress}`);
+      }
+      if (getAddress(q.taker).toLowerCase() !== partyALower) {
+        throw new Error(`Quoted fill #${i} taker (${q.taker}) does not match batch partyA (${batch.partyA})`);
+      }
+      if (q.roomId !== batch.roomId || q.roomEpoch !== batch.roomEpoch) {
+        throw new Error(`Quoted fill #${i} roomId/roomEpoch does not match batch`);
+      }
+      if (q.deadline <= nowSec) {
+        throw new Error(`Quoted fill #${i} deadline has expired`);
+      }
+
+      const expectedQHash = hashQuote(this.chainId, this.deskAddress, q).toLowerCase();
+      if (rec.quoteHash.toLowerCase() !== expectedQHash) {
+        throw new Error(`Quoted fill #${i} quoteHash mismatch`);
+      }
+      if (seenQuoteHashes.has(expectedQHash) || this.nettedQuoteHashes.has(expectedQHash)) {
+        throw new Error(`Quoted fill #${i} is duplicated or already netted`);
+      }
+      if (seenNonces.has(q.nonce)) {
+        throw new Error(`Quoted fill #${i} reuses quote nonce ${q.nonce.toString()}`);
+      }
+
+      if (computePqcKeyHash(rec.makerPublicKeyHex).toLowerCase() !== this.pqcKeyHash.toLowerCase()) {
+        throw new Error(`Quoted fill #${i} public key hash does not match Maker PQC key`);
+      }
+      const verifiedSig = pqVerify(
+        this.pqcKeys.publicKey,
+        hexToBytes(expectedQHash as Hex),
+        hexToBytes(rec.makerSignatureHex),
+      );
+      if (!verifiedSig) {
+        throw new Error(`Quoted fill #${i} failed Maker ML-DSA-87 signature verification`);
+      }
+
+      seenQuoteHashes.add(expectedQHash);
+      seenNonces.add(q.nonce);
+    }
+
+    const expectedCalc = computeNetDeltas(
+      quotes.map((r) => r.quote),
+      batch.partyA,
+      batch.partyB,
+    );
+    if (expectedCalc.deltas.length !== batch.deltas.length) {
+      throw new Error(
+        `Netted delta count mismatch: expected ${expectedCalc.deltas.length}, got ${batch.deltas.length}`,
+      );
+    }
+
+    const expectedByToken = new Map(
+      expectedCalc.deltas.map((d) => [getAddress(d.token).toLowerCase(), d]),
+    );
+    const seenDeltaTokens = new Set<string>();
+    for (const d of batch.deltas) {
+      const tokKey = getAddress(d.token).toLowerCase();
+      if (seenDeltaTokens.has(tokKey)) {
+        throw new Error(`Duplicate netted token ${d.token} in batch`);
+      }
+      seenDeltaTokens.add(tokKey);
+      const exp = expectedByToken.get(tokKey);
+      if (
+        !exp ||
+        getAddress(d.from).toLowerCase() !== getAddress(exp.from).toLowerCase() ||
+        getAddress(d.to).toLowerCase() !== getAddress(exp.to).toLowerCase() ||
+        d.amount !== exp.amount
+      ) {
+        throw new Error(`Netted delta mismatch for token ${d.token}: refusing to blind-sign`);
+      }
+    }
+
+    const signed = signNettedBatch(
+      batch,
+      this.chainId,
+      this.deskAddress,
+      this.pqcKeys.secretKey,
+      this.pqcKeys.publicKey,
+    );
+
+    this.cosignedBatchIds.add(batch.batchId.toLowerCase());
+    for (const qHash of seenQuoteHashes) {
+      this.nettedQuoteHashes.add(qHash);
+    }
+
+    const cosignPayload: NettingCosignPayload = {
+      version: 1,
+      kind: 'netting-cosign',
+      batchId: batch.batchId,
+      roomId: batch.roomId,
+      roomEpoch: batch.roomEpoch,
+      batchHash: signed.batchHash,
+      partyA: getAddress(batch.partyA),
+      partyB: this.makerAddress,
+      makerSignatureHex: signed.signatureHex,
+      makerPublicKeyHex: signed.publicKeyHex,
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+
+    const auditor =
+      auditorOverride ??
+      this.roomAuditors.get(batch.roomId.toString()) ??
+      (batch.roomId !== 0n ? this.defaultAuditorKemRecipient ?? undefined : undefined);
+
+    const sealed = await sealNettingEnvelope(cosignPayload, [proposal.takerKemRecipient], auditor);
+    return {
+      cosignPayload,
+      envelope: serializeEnvelope(sealed),
+    };
+  }
+
   async simulateRogueWithdraw(
     token: Address,
     recipient?: Address,
@@ -506,6 +685,29 @@ export class DarkMakerClient {
 
     if (parsed.type === 'relay:error') {
       this.emitError(new Error(`Relay error [${parsed.code}]: ${parsed.message}`));
+      return;
+    }
+
+    if (parsed.type === 'netting:propose') {
+      const envelope = deserializeEnvelope(parsed.envelope);
+      if (envelope.kind !== 'netting-propose') {
+        return;
+      }
+      if (!this.isTargetRecipient(envelope)) {
+        return;
+      }
+      if (!this.supportedRoomIds.some((id) => id === envelope.roomId)) {
+        return;
+      }
+
+      const expectedEpoch =
+        envelope.roomId === 0n ? undefined : this.roomExpectedEpochs.get(envelope.roomId.toString());
+      const unsealed = await unsealNettingEnvelope(envelope, this.kemKeys, expectedEpoch);
+      if (unsealed.kind !== 'netting-propose') {
+        return;
+      }
+      const { envelope: cosignEnv } = await this.cosignNettedBatchProposal(unsealed);
+      this.sendMessage({ type: 'netting:cosign', envelope: cosignEnv });
       return;
     }
 
