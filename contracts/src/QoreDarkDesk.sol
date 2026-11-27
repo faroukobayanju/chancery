@@ -8,7 +8,8 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {PqcLib} from "./libraries/PqcLib.sol";
 
 /// @title QoreDarkDesk
-/// @notice Pre-funded confidential OTC vault with fail-closed ML-DSA-87 DvP settlement and audit anchoring.
+/// @notice Pre-funded confidential OTC vault with fail-closed ML-DSA-87 DvP settlement,
+///         non-griefable Maker bond slashing, Institutional RWA Desk Rooms, and audit anchoring.
 contract QoreDarkDesk is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -27,9 +28,30 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         uint64 inventoryGroupId;
     }
 
+    struct Room {
+        address admin;
+        bool isInstitutional;
+        bytes32 auditorKemKeyHash;
+        uint64 epoch;
+        bool active;
+    }
+
+    struct TakerStats {
+        uint64 settledFills;
+        uint64 trancheAborts;
+        uint256 settledNotional;
+    }
+
+    struct BondWithdrawalRequest {
+        uint256 amount;
+        uint64 unlockTime;
+    }
+
     address public constant NATIVE_TOKEN = address(0);
     uint64 public constant MAX_QUOTE_TTL = 300;
+    uint64 public constant BOND_WITHDRAW_COOLDOWN = 360;
     uint16 public constant MAX_FEE_BPS = 100;
+    uint16 public constant SLASH_BPS = 500;
     uint256 private constant BPS_DENOMINATOR = 10_000;
 
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
@@ -41,11 +63,21 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
 
     uint16 public protocolFeeBps;
     address public feeRecipient;
+    uint256 public nextRoomId;
 
     mapping(address user => mapping(address token => uint256 balance)) public balances;
     mapping(address maker => mapping(uint64 nonce => bool used)) public usedNonces;
     mapping(bytes32 tradeId => bytes32 auditBundleHash) public anchoredAudits;
     mapping(address party => bytes32 keyHash) public deskPqcKeyHash;
+    mapping(address party => bytes32 prevKeyHash) public previousDeskPqcKeyHash;
+    mapping(address party => uint64 validUntil) public previousDeskPqcKeyValidUntil;
+
+    mapping(uint256 roomId => Room room) public rooms;
+    mapping(uint256 roomId => mapping(address member => bool allowed)) public roomMembers;
+    mapping(address maker => mapping(uint64 inventoryGroupId => bool consumed)) public groupConsumed;
+    mapping(address maker => mapping(address bondToken => uint256 bondAmount)) public makerBonds;
+    mapping(address maker => mapping(address bondToken => BondWithdrawalRequest request)) public bondWithdrawals;
+    mapping(address taker => TakerStats stats) public takerStats;
 
     event Deposited(address indexed user, address indexed token, uint256 amount);
     event Withdrawn(address indexed user, address indexed recipient, address indexed token, uint256 amount);
@@ -59,6 +91,19 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         bytes32 auditBundleHash
     );
     event ProtocolFeeUpdated(uint16 feeBps, address feeRecipient);
+    event RoomCreated(uint256 indexed roomId, address indexed admin, bool isInstitutional, bytes32 auditorKemKeyHash);
+    event RoomMemberUpdated(uint256 indexed roomId, address indexed member, bool allowed);
+    event RoomEpochRotated(uint256 indexed roomId, uint64 newEpoch);
+    event MakerBondPosted(address indexed maker, address indexed bondToken, uint256 amount);
+    event BondWithdrawalRequested(address indexed maker, address indexed bondToken, uint256 amount, uint64 unlockTime);
+    event BondWithdrawalExecuted(address indexed maker, address indexed bondToken, uint256 amount);
+    event MakerSlashed(
+        bytes32 indexed quoteHash,
+        address indexed maker,
+        address indexed taker,
+        address bondToken,
+        uint256 slashedAmount
+    );
 
     error InvalidPrecompileAddress();
     error FeeTooHigh();
@@ -78,6 +123,18 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     error InsufficientTakerBalance();
     error UnboundPqcKey();
     error InvalidPqcSignature();
+    error RoomInactive();
+    error UnauthorizedRoomAdmin();
+    error NotRoomMember();
+    error StaleRoomEpoch();
+    error PqcKeyNotRegistered();
+    error GroupAlreadyConsumed();
+    error InsufficientBond();
+    error NoPendingBondWithdrawal();
+    error CooldownActive();
+    error KeyRotationCooldownActive();
+    error MakerNotInDefault();
+    error NoSlashableBond();
 
     constructor(uint16 initialFeeBps, address initialFeeRecipient, address pqcVerifyAddr_, address pqcKeyStatusAddr_)
         Ownable(msg.sender)
@@ -92,6 +149,11 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         pqcKeyStatusAddr = pqcKeyStatusAddr_;
         protocolFeeBps = initialFeeBps;
         feeRecipient = initialFeeRecipient;
+
+        // Room 0 is permanently the permissionless Open Room.
+        rooms[0] =
+            Room({admin: address(0), isInstitutional: false, auditorKemKeyHash: bytes32(0), epoch: 0, active: true});
+        nextRoomId = 1;
     }
 
     /// @notice Updates the protocol fee rate (capped at `MAX_FEE_BPS`) and fee collector address.
@@ -104,24 +166,69 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         emit ProtocolFeeUpdated(newFeeBps, newFeeRecipient);
     }
 
-    /// @notice Binds an ML-DSA-87 public key hash to `msg.sender` for vault settlement verification.
+    /// @notice Creates a new Desk Room (`roomId >= 1`), optionally gated by PQC registration, allowlist, and rotating epoch.
+    function createRoom(bool isInstitutional, bytes32 auditorKemKeyHash, address[] calldata initialMembers)
+        external
+        returns (uint256 roomId)
+    {
+        roomId = nextRoomId++;
+        rooms[roomId] = Room({
+            admin: msg.sender,
+            isInstitutional: isInstitutional,
+            auditorKemKeyHash: auditorKemKeyHash,
+            epoch: 1,
+            active: true
+        });
+        emit RoomCreated(roomId, msg.sender, isInstitutional, auditorKemKeyHash);
+
+        uint256 len = initialMembers.length;
+        for (uint256 i = 0; i < len; ++i) {
+            address member = initialMembers[i];
+            if (member != address(0)) {
+                roomMembers[roomId][member] = true;
+                emit RoomMemberUpdated(roomId, member, true);
+            }
+        }
+    }
+
+    /// @notice Adds or revokes a Room member; revoking (`allowed == false`) immediately rotates `rooms[roomId].epoch`.
+    function setRoomMember(uint256 roomId, address member, bool allowed) external {
+        if (roomId == 0 || !rooms[roomId].active) revert RoomInactive();
+        if (msg.sender != rooms[roomId].admin) revert UnauthorizedRoomAdmin();
+        if (member == address(0)) revert InvalidParty();
+
+        roomMembers[roomId][member] = allowed;
+        emit RoomMemberUpdated(roomId, member, allowed);
+
+        if (!allowed) {
+            uint64 newEpoch = ++rooms[roomId].epoch;
+            emit RoomEpochRotated(roomId, newEpoch);
+        }
+    }
+
+    /// @notice Binds an ML-DSA-87 public key hash to `msg.sender`; rotating preserves the previous key hash
+    ///         for `BOND_WITHDRAW_COOLDOWN` so Makers cannot evade slashing by rotating keys.
     function registerDeskPqcKey(bytes calldata pubKey) external {
         if (pubKey.length != PqcLib.ML_DSA_87_PUBKEY_LEN) revert PqcLib.InvalidPubKeyLength();
-        bytes32 keyHash = keccak256(pubKey);
-        deskPqcKeyHash[msg.sender] = keyHash;
-        emit DeskPqcKeyRegistered(msg.sender, keyHash);
+        bytes32 newHash = keccak256(pubKey);
+        bytes32 oldHash = deskPqcKeyHash[msg.sender];
+
+        if (oldHash != bytes32(0) && newHash != oldHash) {
+            uint64 prevValidUntil = previousDeskPqcKeyValidUntil[msg.sender];
+            // forge-lint: disable-next-line(block-timestamp)
+            if (prevValidUntil != 0 && block.timestamp <= prevValidUntil) revert KeyRotationCooldownActive();
+            previousDeskPqcKeyHash[msg.sender] = oldHash;
+            // forge-lint: disable-next-line(block-timestamp)
+            previousDeskPqcKeyValidUntil[msg.sender] = uint64(block.timestamp) + BOND_WITHDRAW_COOLDOWN;
+        }
+
+        deskPqcKeyHash[msg.sender] = newHash;
+        emit DeskPqcKeyRegistered(msg.sender, newHash);
     }
 
     /// @notice Deposits an ERC-20 token into the caller's internal vault balance.
     function deposit(address token, uint256 amount) external nonReentrant {
-        if (token == NATIVE_TOKEN) revert InvalidToken();
-        if (amount == 0) revert ZeroAmount();
-
-        uint256 balanceBefore = IERC20(token).balanceOf(address(this));
-        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
-        uint256 received = IERC20(token).balanceOf(address(this)) - balanceBefore;
-        if (received == 0) revert ZeroAmount();
-
+        uint256 received = _safeTransferIn(token, amount);
         balances[msg.sender][token] += received;
         emit Deposited(msg.sender, token, received);
     }
@@ -144,12 +251,50 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         balances[msg.sender][token] = bal - amount;
         emit Withdrawn(msg.sender, recipient, token, amount);
 
-        if (token == NATIVE_TOKEN) {
-            (bool sent,) = payable(recipient).call{value: amount}("");
-            if (!sent) revert NativeTransferFailed();
-        } else {
-            IERC20(token).safeTransfer(recipient, amount);
-        }
+        _transferOut(token, recipient, amount);
+    }
+
+    /// @notice Posts an ERC-20 Maker slashable bond for `bondToken`.
+    function postMakerBond(address bondToken, uint256 amount) external nonReentrant {
+        uint256 received = _safeTransferIn(bondToken, amount);
+        makerBonds[msg.sender][bondToken] += received;
+        emit MakerBondPosted(msg.sender, bondToken, received);
+    }
+
+    /// @notice Posts a native `QOR` (`address(0)`) Maker slashable bond.
+    function postMakerBondNative() external payable nonReentrant {
+        if (msg.value == 0) revert ZeroAmount();
+        makerBonds[msg.sender][NATIVE_TOKEN] += msg.value;
+        emit MakerBondPosted(msg.sender, NATIVE_TOKEN, msg.value);
+    }
+
+    /// @notice Initiates a time-locked Maker bond withdrawal (`BOND_WITHDRAW_COOLDOWN = 360s > MAX_QUOTE_TTL`).
+    function requestBondWithdrawal(address bondToken, uint256 amount) external {
+        if (amount == 0) revert ZeroAmount();
+        if (amount > makerBonds[msg.sender][bondToken]) revert InsufficientBond();
+
+        // forge-lint: disable-next-line(block-timestamp)
+        uint64 unlockTime = uint64(block.timestamp) + BOND_WITHDRAW_COOLDOWN;
+        bondWithdrawals[msg.sender][bondToken] = BondWithdrawalRequest({amount: amount, unlockTime: unlockTime});
+        emit BondWithdrawalRequested(msg.sender, bondToken, amount, unlockTime);
+    }
+
+    /// @notice Completes a pending Maker bond withdrawal once `BOND_WITHDRAW_COOLDOWN` has elapsed.
+    function executeBondWithdrawal(address bondToken) external nonReentrant {
+        BondWithdrawalRequest memory req = bondWithdrawals[msg.sender][bondToken];
+        if (req.amount == 0) revert NoPendingBondWithdrawal();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < req.unlockTime) revert CooldownActive();
+
+        uint256 currentBond = makerBonds[msg.sender][bondToken];
+        uint256 payout = req.amount < currentBond ? req.amount : currentBond;
+        if (payout == 0) revert InsufficientBond();
+
+        delete bondWithdrawals[msg.sender][bondToken];
+        makerBonds[msg.sender][bondToken] = currentBond - payout;
+        emit BondWithdrawalExecuted(msg.sender, bondToken, payout);
+
+        _transferOut(bondToken, msg.sender, payout);
     }
 
     /// @notice Computes the canonical flat ABI-encoded digest committed to by a Maker's ML-DSA-87 signature.
@@ -181,16 +326,12 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         nonReentrant
         returns (bytes32 tradeId)
     {
-        if (msg.sender != q.taker) revert UnauthorizedTaker();
-        if (q.maker == address(0) || q.taker == address(0)) revert InvalidParty();
-        if (q.makerAmount == 0 || q.takerAmount == 0) revert ZeroAmount();
-        if (q.makerToken == q.takerToken) revert IdenticalTokens();
-        // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp > q.deadline) revert QuoteExpired();
-        // forge-lint: disable-next-line(block-timestamp)
-        if (q.deadline > block.timestamp + MAX_QUOTE_TTL) revert QuoteTtlExceeded();
-        if (usedNonces[q.maker][q.nonce]) revert NonceAlreadyUsed();
+        _validateQuoteEnvelope(q);
         if (auditBundleHash == bytes32(0)) revert InvalidAuditHash();
+        if (q.inventoryGroupId != 0 && groupConsumed[q.maker][q.inventoryGroupId]) {
+            revert GroupAlreadyConsumed();
+        }
+        _validateRoomAndEligibility(q.roomId, q.roomEpoch, q.maker, q.taker);
 
         bytes32 qHash = quoteHash(q);
         _verifyBoundMlDsa87(q.maker, qHash, makerSig, makerPubKey);
@@ -199,8 +340,11 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         if (balances[q.taker][q.takerToken] < q.takerAmount) revert InsufficientTakerBalance();
 
         usedNonces[q.maker][q.nonce] = true;
+        if (q.inventoryGroupId != 0) {
+            groupConsumed[q.maker][q.inventoryGroupId] = true;
+        }
 
-        uint256 fee = protocolFeeBps == 0 ? 0 : (q.makerAmount * protocolFeeBps) / BPS_DENOMINATOR;
+        uint256 fee = protocolFeeBps == 0 ? 0 : _mulBps(q.makerAmount, protocolFeeBps);
         uint256 takerReceives = q.makerAmount - fee;
 
         balances[q.maker][q.makerToken] -= q.makerAmount;
@@ -211,23 +355,143 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         balances[q.taker][q.takerToken] -= q.takerAmount;
         balances[q.maker][q.takerToken] += q.takerAmount;
 
+        takerStats[q.taker].settledFills += 1;
+        takerStats[q.taker].settledNotional += q.takerAmount;
+
         tradeId = keccak256(abi.encode(qHash, auditBundleHash, block.number));
         anchoredAudits[tradeId] = auditBundleHash;
 
         emit QuoteFilled(tradeId, q.rfqId, q.roomId, q.maker, q.taker, auditBundleHash);
     }
 
-    /// @dev Enforces that `pubKey` is cryptographically bound to `party` (via desk registration or `0x...0a02`)
+    /// @notice Slashes a Maker's bond when they pull vault liquidity before quote expiry without filling any
+    ///         sibling quote in the same `inventoryGroupId`.
+    function slashMakerDefault(Quote calldata q, bytes calldata makerSig, bytes calldata makerPubKey)
+        external
+        nonReentrant
+        returns (uint256 slashedAmount)
+    {
+        _validateQuoteEnvelope(q);
+        if (q.inventoryGroupId != 0 && groupConsumed[q.maker][q.inventoryGroupId]) {
+            revert GroupAlreadyConsumed();
+        }
+        _validateRoomAndEligibility(q.roomId, q.roomEpoch, q.maker, q.taker);
+
+        bytes32 qHash = quoteHash(q);
+        _verifyBoundMlDsa87ForSlash(q.maker, qHash, makerSig, makerPubKey);
+
+        if (balances[q.maker][q.makerToken] >= q.makerAmount) revert MakerNotInDefault();
+
+        uint256 availableBond = makerBonds[q.maker][q.makerToken];
+        if (availableBond == 0) revert NoSlashableBond();
+
+        uint256 penalty = _mulBps(q.makerAmount, SLASH_BPS);
+        if (penalty == 0) penalty = 1;
+        slashedAmount = penalty < availableBond ? penalty : availableBond;
+
+        usedNonces[q.maker][q.nonce] = true;
+        uint256 remainingBond = availableBond - slashedAmount;
+        makerBonds[q.maker][q.makerToken] = remainingBond;
+
+        BondWithdrawalRequest storage pendingWithdraw = bondWithdrawals[q.maker][q.makerToken];
+        if (pendingWithdraw.amount > remainingBond) {
+            pendingWithdraw.amount = remainingBond;
+        }
+
+        balances[q.taker][q.makerToken] += slashedAmount;
+        emit MakerSlashed(qHash, q.maker, q.taker, q.makerToken, slashedAmount);
+    }
+
+    /// @dev Overflow-free `floor(amount * bps / BPS_DENOMINATOR)` for `bps <= BPS_DENOMINATOR`.
+    function _mulBps(uint256 amount, uint16 bps) internal pure returns (uint256) {
+        // forge-lint: disable-next-line(divide-before-multiply)
+        return (amount / BPS_DENOMINATOR) * bps + ((amount % BPS_DENOMINATOR) * bps) / BPS_DENOMINATOR;
+    }
+
+    function _safeTransferIn(address token, uint256 amount) internal returns (uint256 received) {
+        if (token == NATIVE_TOKEN) revert InvalidToken();
+        if (amount == 0) revert ZeroAmount();
+
+        uint256 balanceBefore = IERC20(token).balanceOf(address(this));
+        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        received = IERC20(token).balanceOf(address(this)) - balanceBefore;
+        if (received == 0) revert ZeroAmount();
+    }
+
+    function _transferOut(address token, address recipient, uint256 amount) internal {
+        if (token == NATIVE_TOKEN) {
+            (bool sent,) = payable(recipient).call{value: amount}("");
+            if (!sent) revert NativeTransferFailed();
+        } else {
+            IERC20(token).safeTransfer(recipient, amount);
+        }
+    }
+
+    function _validateQuoteEnvelope(Quote calldata q) internal view {
+        if (msg.sender != q.taker) revert UnauthorizedTaker();
+        if (q.maker == address(0) || q.taker == address(0)) revert InvalidParty();
+        if (q.makerAmount == 0 || q.takerAmount == 0) revert ZeroAmount();
+        if (q.makerToken == q.takerToken) revert IdenticalTokens();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > q.deadline) revert QuoteExpired();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (q.deadline > block.timestamp + MAX_QUOTE_TTL) revert QuoteTtlExceeded();
+        if (usedNonces[q.maker][q.nonce]) revert NonceAlreadyUsed();
+    }
+
+    function _validateRoomAndEligibility(uint256 roomId, uint64 roomEpoch, address maker, address taker) internal view {
+        Room storage room = rooms[roomId];
+        if (!room.active) revert RoomInactive();
+
+        if (room.isInstitutional) {
+            if (!roomMembers[roomId][maker] || !roomMembers[roomId][taker]) revert NotRoomMember();
+            if (roomEpoch != room.epoch) revert StaleRoomEpoch();
+            if (!PqcLib.isQuantumReady(pqcKeyStatusAddr, maker) || !PqcLib.isQuantumReady(pqcKeyStatusAddr, taker)) {
+                revert PqcKeyNotRegistered();
+            }
+        }
+    }
+
+    /// @dev Enforces that `pubKey` is currently bound to `party` (via desk registration or `0x...0a02`)
     ///      before verifying `digest` via fail-closed `0x...0a01`.
     function _verifyBoundMlDsa87(address party, bytes32 digest, bytes calldata sig, bytes calldata pubKey)
         internal
         view
     {
+        _verifyBoundMlDsa87WithAllowance(party, digest, sig, pubKey, false);
+    }
+
+    /// @dev Allows slashing against a Maker's current desk key, recently rotated desk key within
+    ///      `BOND_WITHDRAW_COOLDOWN`, or on-chain `0x...0a02` key.
+    function _verifyBoundMlDsa87ForSlash(address party, bytes32 digest, bytes calldata sig, bytes calldata pubKey)
+        internal
+        view
+    {
+        _verifyBoundMlDsa87WithAllowance(party, digest, sig, pubKey, true);
+    }
+
+    function _verifyBoundMlDsa87WithAllowance(
+        address party,
+        bytes32 digest,
+        bytes calldata sig,
+        bytes calldata pubKey,
+        bool allowPreviousDeskKey
+    ) private view {
         PqcLib.validateMlDsa87Lengths(sig, pubKey);
 
         bytes32 providedHash = keccak256(pubKey);
-        bytes32 localBoundHash = deskPqcKeyHash[party];
-        if (localBoundHash == bytes32(0) || localBoundHash != providedHash) {
+        bool bound = deskPqcKeyHash[party] == providedHash;
+
+        if (!bound && allowPreviousDeskKey) {
+            if (
+                // forge-lint: disable-next-line(block-timestamp)
+                block.timestamp <= previousDeskPqcKeyValidUntil[party] && previousDeskPqcKeyHash[party] == providedHash
+            ) {
+                bound = true;
+            }
+        }
+
+        if (!bound) {
             (bool registered, bytes32 regHash) = PqcLib.getRegisteredKeyHash(pqcKeyStatusAddr, party);
             if (!registered || regHash != providedHash) {
                 revert UnboundPqcKey();

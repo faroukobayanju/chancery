@@ -238,6 +238,7 @@ contract QoreDarkDeskCoreTest is Test {
         desk.registerDeskPqcKey(makerPubKey);
 
         QoreDarkDesk.Quote memory q2 = _defaultQuote(11);
+        q2.inventoryGroupId = 8;
         bytes32 qHash2 = desk.quoteHash(q2);
         bytes memory sig2 = mockVerify.signMock(makerPubKey, qHash2);
 
