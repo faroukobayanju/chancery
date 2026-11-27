@@ -15,16 +15,22 @@ import {
 import {
   DEFAULT_AUDITOR_SEED_LABEL,
   DEFAULT_DESK_ADDRESS,
+  createRandomSessionKemIdentity,
   deriveDeterministicIdentity,
   getDefaultAuditorIdentity,
   getDemoTakerIdentity,
 } from '../lib/qorechain';
 import {
+  assertQuoteNotConsumed,
   attemptRivalDecryption,
+  buildDemoSeededVaultBalances,
   flipCiphertextByte,
+  getSandboxMakerDirectory,
   inspectAuditBundle,
   runLocalPqcRfqRound,
   sortQuotesByBestPrice,
+  validateDeliveredQuote,
+  validateDemoSettlement,
 } from '../lib/deskClient';
 
 function makeStubVerifiedQuote(overrides: {
@@ -375,5 +381,176 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
     if (!tampered.hashMatched) {
       expect(tampered.errorName).toBe('AuditHashMismatchError');
     }
+  });
+
+  it('createRandomSessionKemIdentity generates distinct unpredictable ML-KEM-1024 keys for the same EVM address', () => {
+    const walletAddr: Address = '0x9999999999999999999999999999999999999999';
+    const sessionA = createRandomSessionKemIdentity(walletAddr);
+    const sessionB = createRandomSessionKemIdentity(walletAddr);
+
+    expect(sessionA.address).toBe(walletAddr);
+    expect(sessionB.address).toBe(walletAddr);
+    expect(sessionA.kemKeyHash).not.toBe(sessionB.kemKeyHash);
+    expect(sessionA.kemKeys.mlkemSecretKey).not.toEqual(sessionB.kemKeys.mlkemSecretKey);
+    expect(sessionA.kemKeys.mlkemPublicKey).not.toEqual(sessionB.kemKeys.mlkemPublicKey);
+
+    // Must never match a deterministic address-derived identity
+    const addressDerived = deriveDeterministicIdentity(`qoredark:taker-kem:${walletAddr.toLowerCase()}`);
+    expect(sessionA.kemKeyHash).not.toBe(addressDerived.kemKeyHash);
+  });
+
+  it('validateDeliveredQuote enforces Maker PQC key binding, exact RFQ term parity, and active deadline', async () => {
+    const taker = getDemoTakerIdentity();
+    const makers = getSandboxMakerDirectory();
+    const atlas = deriveDeterministicIdentity('qoredark:maker:atlas-tight-desk-v1');
+    const rogue = deriveDeterministicIdentity('qoredark:rogue-impostor-v1');
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+    const currentRfq: RfqPayload = {
+      rfqId: '0x1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff',
+      roomId: 1n,
+      roomEpoch: 1n,
+      taker: taker.address,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      makerToken: TOKENS.fUSD.address,
+      deadline: nowSec + 180n,
+      takerKemRecipient: taker.kemRecipient,
+    };
+
+    const validQuote: Quote = {
+      rfqId: currentRfq.rfqId,
+      roomId: currentRfq.roomId,
+      roomEpoch: currentRfq.roomEpoch,
+      maker: atlas.address,
+      taker: currentRfq.taker,
+      makerToken: currentRfq.makerToken,
+      makerAmount: 31_961_600_000n,
+      takerToken: currentRfq.takerToken,
+      takerAmount: currentRfq.takerAmount,
+      deadline: nowSec + 120n,
+      nonce: 500n,
+      inventoryGroupId: 99n,
+    };
+
+    const validEnv = await signAndSealQuote(
+      validQuote,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      atlas.pqcKeys.secretKey,
+      atlas.pqcKeys.publicKey,
+      taker.kemRecipient,
+    );
+    const validVerified = await unsealAndVerifyQuote(
+      validEnv,
+      taker.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+
+    // 1. Valid quote with matching directory entry passes
+    const ok = validateDeliveredQuote(validVerified, currentRfq, makers, nowSec);
+    expect(ok.valid).toBe(true);
+    if (ok.valid) {
+      expect(ok.makerEntry.deskName).toBe('Atlas Tight Desk');
+    }
+
+    // 2. No active RFQ rejects
+    const noRfq = validateDeliveredQuote(validVerified, null, makers, nowSec);
+    expect(noRfq.valid).toBe(false);
+
+    // 3. Spoofed Maker address signed with rogue ML-DSA-87 key rejects
+    const spoofedEnv = await signAndSealQuote(
+      validQuote,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      rogue.pqcKeys.secretKey,
+      rogue.pqcKeys.publicKey,
+      taker.kemRecipient,
+    );
+    const spoofedVerified = await unsealAndVerifyQuote(
+      spoofedEnv,
+      taker.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+    const spoofRes = validateDeliveredQuote(spoofedVerified, currentRfq, makers, nowSec);
+    expect(spoofRes.valid).toBe(false);
+
+    // 4. Mutated takerAmount rejects
+    const mutatedAmountQuote: Quote = { ...validQuote, takerAmount: 999n * 10n ** 18n };
+    const mutatedEnv = await signAndSealQuote(
+      mutatedAmountQuote,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      atlas.pqcKeys.secretKey,
+      atlas.pqcKeys.publicKey,
+      taker.kemRecipient,
+    );
+    const mutatedVerified = await unsealAndVerifyQuote(
+      mutatedEnv,
+      taker.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+    expect(validateDeliveredQuote(mutatedVerified, currentRfq, makers, nowSec).valid).toBe(false);
+
+    // 5. Mutated roomEpoch / expired deadline rejects
+    const expiredRes = validateDeliveredQuote(
+      validVerified,
+      currentRfq,
+      makers,
+      validQuote.deadline,
+    );
+    expect(expiredRes.valid).toBe(false);
+    expect(
+      validateDeliveredQuote(
+        validVerified,
+        { ...currentRfq, roomEpoch: 2n },
+        makers,
+        nowSec,
+      ).valid,
+    ).toBe(false);
+  });
+
+  it('validateDemoSettlement & assertQuoteNotConsumed block underfunded fills and replay settles/slashes', () => {
+    const balances = buildDemoSeededVaultBalances(); // 80 fETH in vault
+    const quoteHash: Hex = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const consumed = new Set<string>();
+
+    const fundedQuote: Quote = {
+      rfqId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      roomId: 1n,
+      roomEpoch: 1n,
+      maker: '0x1111111111111111111111111111111111111111',
+      taker: '0x2222222222222222222222222222222222222222',
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 32_000n * 10n ** 6n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      deadline: 1_900_000_000n,
+      nonce: 1n,
+      inventoryGroupId: 1n,
+    };
+
+    expect(() =>
+      validateDemoSettlement(fundedQuote, quoteHash, balances, consumed),
+    ).not.toThrow();
+
+    // Underfunded quote (100 fETH > 80 fETH in vault) MUST throw
+    const oversizedQuote: Quote = { ...fundedQuote, takerAmount: 100n * 10n ** 18n };
+    expect(() =>
+      validateDemoSettlement(oversizedQuote, quoteHash, balances, consumed),
+    ).toThrow(/Insufficient DarkVault/i);
+
+    // Consumed quoteHash MUST reject both re-settle and re-slash
+    consumed.add(quoteHash.toLowerCase());
+    expect(() => assertQuoteNotConsumed(quoteHash, consumed)).toThrow(/already settled or slashed/i);
+    expect(() =>
+      validateDemoSettlement(fundedQuote, quoteHash, balances, consumed),
+    ).toThrow(/already settled or slashed/i);
   });
 });

@@ -53,6 +53,7 @@ export interface RfqDeskProps {
   auditorKemKeyHash: Hex;
   pqcStatus: PqcKeyStatusInfo | null;
   rankedQuotes: DecryptedDeskQuote[];
+  consumedQuoteHashes: ReadonlySet<string>;
   selectedQuoteId: string | null;
   onSelectQuote: (id: string) => void;
   isSealingRfq: boolean;
@@ -90,6 +91,7 @@ export function RfqDesk({
   auditorKemKeyHash,
   pqcStatus,
   rankedQuotes,
+  consumedQuoteHashes,
   selectedQuoteId,
   onSelectQuote,
   isSealingRfq,
@@ -426,12 +428,16 @@ export function RfqDesk({
 
           <button
             type="button"
-            disabled={isSlashing || !activeAddress || sameTokenError}
+            disabled={isSlashing || !activeAddress || sameTokenError || vanguardPulled}
             onClick={handleRogueTestClick}
             className="inline-flex items-center justify-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Flame className="h-3.5 w-3.5 text-amber-400" />
-            {isSlashing ? 'Slashing Bond...' : 'Test Rogue Maker Pull → Slash Bond'}
+            {isSlashing
+              ? 'Slashing Bond...'
+              : vanguardPulled
+                ? 'Vanguard Pulled & Slashed'
+                : 'Test Rogue Maker Pull → Slash Bond'}
           </button>
         </div>
 
@@ -490,15 +496,20 @@ export function RfqDesk({
               const ttlRemaining = Math.max(0, Number(q.deadline) - nowSec);
               const isBest = idx === 0;
               const isSelected = selectedQuote?.id === entry.id;
+              const isConsumed = consumedQuoteHashes.has(
+                entry.verified.quoteHash.toLowerCase(),
+              );
 
               return (
                 <div
                   key={entry.id}
                   onClick={() => onSelectQuote(entry.id)}
                   className={`cursor-pointer rounded border p-3 transition ${
-                    isSelected
-                      ? 'border-emerald-500/60 bg-emerald-500/10'
-                      : 'border-[#1E2A40] bg-[#0B0F17] hover:border-[#2C3D5B]'
+                    isConsumed
+                      ? 'border-slate-700/80 bg-[#0B0F17]/70 opacity-70'
+                      : isSelected
+                        ? 'border-emerald-500/60 bg-emerald-500/10'
+                        : 'border-[#1E2A40] bg-[#0B0F17] hover:border-[#2C3D5B]'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -506,6 +517,11 @@ export function RfqDesk({
                       {isBest && (
                         <span className="rounded bg-emerald-500 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#070B12]">
                           #1 BEST
+                        </span>
+                      )}
+                      {isConsumed && (
+                        <span className="rounded bg-slate-700 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200">
+                          CONSUMED
                         </span>
                       )}
                       <span className="text-xs font-semibold text-[#E6EDF7]">
@@ -561,14 +577,19 @@ export function RfqDesk({
             {selectedQuote && (
               <button
                 type="button"
-                disabled={isSettling}
+                disabled={
+                  isSettling ||
+                  consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
+                }
                 onClick={() => onExecuteAtomicDvp(selectedQuote)}
                 className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded bg-cyan-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-[#070B12] shadow transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Zap className="h-4 w-4" />
                 {isSettling
                   ? 'Anchoring Audit Bundle & Executing Atomic DvP...'
-                  : `Execute Atomic DvP with ${selectedQuote.deskName}`}
+                  : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
+                    ? `Quote Consumed (${selectedQuote.deskName})`
+                    : `Execute Atomic DvP with ${selectedQuote.deskName}`}
               </button>
             )}
           </div>

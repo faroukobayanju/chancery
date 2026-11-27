@@ -136,6 +136,93 @@ export interface SlashedBondReceipt {
   mode: 'onchain' | 'sandbox';
 }
 
+export type QuoteValidationResult =
+  | { valid: true; makerEntry: MakerDirectoryEntry }
+  | { valid: false; reason: string };
+
+/**
+ * Validates a decrypted + ML-DSA-87-verified quote against the active RFQ terms,
+ * current timestamp deadline, and registered Maker directory PQC key binding.
+ */
+export function validateDeliveredQuote(
+  verified: VerifiedQuote,
+  currentRfq: RfqPayload | null,
+  makers: readonly MakerDirectoryEntry[],
+  nowSec = BigInt(Math.floor(Date.now() / 1000)),
+): QuoteValidationResult {
+  if (!currentRfq) {
+    return { valid: false, reason: 'No active RFQ for delivered quote' };
+  }
+
+  const q = verified.quote;
+  if (q.rfqId.toLowerCase() !== currentRfq.rfqId.toLowerCase()) {
+    return { valid: false, reason: 'Quote rfqId does not match active RFQ' };
+  }
+  if (q.taker.toLowerCase() !== currentRfq.taker.toLowerCase()) {
+    return { valid: false, reason: 'Quote taker does not match active RFQ taker' };
+  }
+  if (q.takerToken.toLowerCase() !== currentRfq.takerToken.toLowerCase()) {
+    return { valid: false, reason: 'Quote takerToken does not match active RFQ' };
+  }
+  if (q.makerToken.toLowerCase() !== currentRfq.makerToken.toLowerCase()) {
+    return { valid: false, reason: 'Quote makerToken does not match active RFQ' };
+  }
+  if (q.takerAmount !== currentRfq.takerAmount) {
+    return { valid: false, reason: 'Quote takerAmount does not match active RFQ' };
+  }
+  if (q.makerAmount <= 0n) {
+    return { valid: false, reason: 'Quote makerAmount must be positive' };
+  }
+  if (q.roomId !== currentRfq.roomId || q.roomEpoch !== currentRfq.roomEpoch) {
+    return { valid: false, reason: 'Quote roomId/roomEpoch does not match active RFQ' };
+  }
+  if (q.deadline <= nowSec) {
+    return { valid: false, reason: 'Quote deadline has already expired' };
+  }
+
+  const makerEntry = makers.find(
+    (m) => m.makerAddress.toLowerCase() === q.maker.toLowerCase(),
+  );
+  if (!makerEntry) {
+    return { valid: false, reason: `Unknown Maker address ${q.maker} not in directory` };
+  }
+  if (makerEntry.pqcKeyHash.toLowerCase() !== verified.makerPqcKeyHash.toLowerCase()) {
+    return {
+      valid: false,
+      reason: `Spoofed ML-DSA-87 key for ${makerEntry.deskName}: pqcKeyHash mismatch`,
+    };
+  }
+
+  return { valid: true, makerEntry };
+}
+
+export function assertQuoteNotConsumed(
+  quoteHash: Hex,
+  consumedQuoteHashes: ReadonlySet<string>,
+): void {
+  if (consumedQuoteHashes.has(quoteHash.toLowerCase())) {
+    throw new Error('Quote already settled or slashed (consumed)');
+  }
+}
+
+export function validateDemoSettlement(
+  quote: Quote,
+  quoteHash: Hex,
+  balances: readonly VaultTokenBalances[],
+  consumedQuoteHashes: ReadonlySet<string>,
+): void {
+  assertQuoteNotConsumed(quoteHash, consumedQuoteHashes);
+  const payCfg = getTokenByAddress(quote.takerToken);
+  const payRow = payCfg
+    ? balances.find((row) => row.symbol === payCfg.symbol)
+    : undefined;
+  if (!payCfg || !payRow || payRow.vaultBalance < quote.takerAmount) {
+    throw new Error(
+      `Insufficient DarkVault ${payCfg?.symbol ?? 'taker token'} balance to settle quote`,
+    );
+  }
+}
+
 function extractQuote(item: VerifiedQuote | { verified: VerifiedQuote }): Quote {
   return 'quote' in item ? item.quote : item.verified.quote;
 }

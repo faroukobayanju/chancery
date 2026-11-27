@@ -28,6 +28,7 @@ import {
   DEFAULT_RELAY_WS_URL,
   SANDBOX_MAKER_SEEDS,
   createQorechainPublicClient,
+  createRandomSessionKemIdentity,
   deriveDeterministicIdentity,
   getDefaultAuditorIdentity,
   getDemoTakerIdentity,
@@ -37,8 +38,10 @@ import {
   queryPqcKeyStatus,
   shortHex,
   type PqcKeyStatusInfo,
+  type SessionKemIdentity,
 } from '../lib/qorechain';
 import {
+  assertQuoteNotConsumed,
   buildDemoSeededVaultBalances,
   buildRandomRfqId,
   depositErc20ToVault,
@@ -58,6 +61,8 @@ import {
   readVaultBalances,
   sortQuotesByBestPrice,
   triggerDemoRogueWithdraw,
+  validateDeliveredQuote,
+  validateDemoSettlement,
   withdrawToStealth,
   type DecryptedDeskQuote,
   type OnchainRoomInfo,
@@ -71,6 +76,9 @@ import { VaultPanel } from '../components/VaultPanel';
 import { RfqDesk } from '../components/RfqDesk';
 import { InspectorTabs } from '../components/InspectorTabs';
 import { Cpu, Lock, Radio, RefreshCw, Shield, Sparkles } from 'lucide-react';
+
+const QOREX_SIGNER_UNAVAILABLE_MSG =
+  'QoreX signer unavailable — switch wallet to QoreChain Diana (Chain 9800) and wait for signer.';
 
 export default function HomePage() {
   const { address: connectedAddress, isConnected } = useAccount();
@@ -99,19 +107,34 @@ export default function HomePage() {
         ? demoIdentity.address
         : null;
 
-  const takerIdentity = useMemo(() => {
-    if (sessionMode === 'qorex' && connectedAddress) {
-      return deriveDeterministicIdentity(`qoredark:taker-kem:${connectedAddress.toLowerCase()}`);
-    }
-    if (sessionMode === 'demo') {
-      return demoIdentity;
-    }
-    return null;
-  }, [sessionMode, connectedAddress, demoIdentity]);
+  // Ephemeral CSPRNG ML-KEM-1024 + X25519 session keys per connected QoreX address
+  const qorexKemCacheRef = useRef<Map<string, SessionKemIdentity>>(new Map());
+  const [qorexSessionKem, setQorexSessionKem] = useState<SessionKemIdentity | null>(null);
 
-  const takerKemKeys = takerIdentity?.kemKeys ?? null;
-  const takerKemRecipient = takerIdentity?.kemRecipient ?? null;
-  const takerKemKeyHash = takerIdentity?.kemKeyHash ?? null;
+  useEffect(() => {
+    if (sessionMode === 'qorex' && connectedAddress) {
+      const cacheKey = connectedAddress.toLowerCase();
+      let cached = qorexKemCacheRef.current.get(cacheKey);
+      if (!cached) {
+        cached = createRandomSessionKemIdentity(connectedAddress);
+        qorexKemCacheRef.current.set(cacheKey, cached);
+      }
+      setQorexSessionKem(cached);
+    } else {
+      setQorexSessionKem(null);
+    }
+  }, [sessionMode, connectedAddress]);
+
+  const activeKemIdentity =
+    sessionMode === 'qorex'
+      ? qorexSessionKem
+      : sessionMode === 'demo'
+        ? demoIdentity
+        : null;
+
+  const takerKemKeys = activeKemIdentity?.kemKeys ?? null;
+  const takerKemRecipient = activeKemIdentity?.kemRecipient ?? null;
+  const takerKemKeyHash = activeKemIdentity?.kemKeyHash ?? null;
 
   // Relay & Maker directory state
   const [relayMode, setRelayMode] = useState<'live' | 'sandbox'>('sandbox');
@@ -160,6 +183,7 @@ export default function HomePage() {
 
   const [lastSettledReceipt, setLastSettledReceipt] = useState<SettledTradeReceipt | null>(null);
   const [lastSlashReceipt, setLastSlashReceipt] = useState<SlashedBondReceipt | null>(null);
+  const [consumedQuoteHashes, setConsumedQuoteHashes] = useState<Set<string>>(() => new Set());
   const [vanguardPulled, setVanguardPulled] = useState<boolean>(false);
   const [auditEnvelope, setAuditEnvelope] = useState<SealedEnvelope | null>(null);
   const [auditBundleHash, setAuditBundleHash] = useState<Hex | null>(null);
@@ -299,9 +323,6 @@ export default function HomePage() {
             if (!kemKeys) return;
             const quoteEnv = deserializeQuoteEnvelope(parsed.envelope);
             const currentRfq = activeRfqRef.current;
-            if (currentRfq && quoteEnv.rfqId.toLowerCase() !== currentRfq.rfqId.toLowerCase()) {
-              return;
-            }
             const expectedEpoch =
               quoteEnv.roomId === 0n ? undefined : roomEpochRef.current;
             const verified = await unsealAndVerifyQuote(
@@ -311,12 +332,18 @@ export default function HomePage() {
               DEFAULT_DESK_ADDRESS,
               expectedEpoch,
             );
-            const makerMatch = makersRef.current.find(
-              (m) => m.makerAddress.toLowerCase() === verified.quote.maker.toLowerCase(),
+            const validation = validateDeliveredQuote(
+              verified,
+              currentRfq,
+              makersRef.current,
             );
+            if (!validation.valid) {
+              setDeskError(`Rejected invalid quote: ${validation.reason}`);
+              return;
+            }
             const entry: DecryptedDeskQuote = {
               id: `${verified.quote.maker.toLowerCase()}-${verified.quote.nonce.toString()}`,
-              deskName: makerMatch?.deskName ?? `Desk ${shortHex(verified.quote.maker)}`,
+              deskName: validation.makerEntry.deskName,
               verified,
               envelope: quoteEnv,
               receivedAtMs: Date.now(),
@@ -395,7 +422,10 @@ export default function HomePage() {
     if (!activeAddress) throw new Error('Connect QoreX or start Demo Session first');
     const tokenCfg = getTokenBySymbol(symbol);
 
-    if (sessionMode === 'qorex' && hasLiveDesk && walletClient) {
+    if (sessionMode === 'qorex' && hasLiveDesk) {
+      if (!walletClient) {
+        throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+      }
       const txHash = tokenCfg.isNative
         ? await depositNativeToVault(walletClient, publicClient, DEFAULT_DESK_ADDRESS, amountRaw)
         : await depositErc20ToVault(
@@ -436,7 +466,10 @@ export default function HomePage() {
     if (!activeAddress) throw new Error('Connect QoreX or start Demo Session first');
     const tokenCfg = getTokenBySymbol(symbol);
 
-    if (sessionMode === 'qorex' && hasLiveDesk && walletClient) {
+    if (sessionMode === 'qorex' && hasLiveDesk) {
+      if (!walletClient) {
+        throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+      }
       const txHash = await withdrawToStealth(
         walletClient,
         publicClient,
@@ -589,6 +622,21 @@ export default function HomePage() {
     setIsSettling(true);
 
     try {
+      assertQuoteNotConsumed(winner.verified.quoteHash, consumedQuoteHashes);
+
+      if (sessionMode === 'qorex' && hasLiveDesk && !walletClient) {
+        throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+      }
+
+      if (!(sessionMode === 'qorex' && hasLiveDesk)) {
+        validateDemoSettlement(
+          winner.verified.quote,
+          winner.verified.quoteHash,
+          demoBalances,
+          consumedQuoteHashes,
+        );
+      }
+
       const bundlePayload: AuditBundlePayload = {
         version: 1,
         rfq: activeRfq,
@@ -614,7 +662,10 @@ export default function HomePage() {
       let anchoredHash: Hex = bundleHash;
       let settleMode: 'onchain' | 'sandbox' = 'sandbox';
 
-      if (sessionMode === 'qorex' && hasLiveDesk && walletClient) {
+      if (sessionMode === 'qorex' && hasLiveDesk) {
+        if (!walletClient) {
+          throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+        }
         const res = await executeFillQuote(
           walletClient,
           publicClient,
@@ -643,8 +694,7 @@ export default function HomePage() {
             if (payCfg && row.symbol === payCfg.symbol) {
               return {
                 ...row,
-                vaultBalance:
-                  row.vaultBalance >= q.takerAmount ? row.vaultBalance - q.takerAmount : 0n,
+                vaultBalance: row.vaultBalance - q.takerAmount,
               };
             }
             if (recvCfg && row.symbol === recvCfg.symbol) {
@@ -662,6 +712,12 @@ export default function HomePage() {
           settledNotional: prev.settledNotional + q.takerAmount,
         }));
       }
+
+      setConsumedQuoteHashes((prev) => {
+        const next = new Set(prev);
+        next.add(winner.verified.quoteHash.toLowerCase());
+        return next;
+      });
 
       if (relayMode === 'live') {
         try {
@@ -715,6 +771,15 @@ export default function HomePage() {
     setIsSlashing(true);
 
     try {
+      if (vanguardPulled) {
+        throw new Error(
+          'Vanguard Desk liquidity already pulled/slashed — click Restock Vanguard Desk to reset.',
+        );
+      }
+      if (sessionMode === 'qorex' && hasLiveDesk && !walletClient) {
+        throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+      }
+
       const vanguardId = deriveDeterministicIdentity(SANDBOX_MAKER_SEEDS.vanguard);
       const vanguardEntry = makers.find((m) =>
         m.deskName.toLowerCase().includes('vanguard'),
@@ -722,11 +787,20 @@ export default function HomePage() {
       const vanguardAddr = (vanguardEntry?.makerAddress ?? vanguardId.address).toLowerCase();
 
       let vanguardQuote = rawQuotes.find(
-        (q) => q.verified.quote.maker.toLowerCase() === vanguardAddr,
+        (q) =>
+          q.verified.quote.maker.toLowerCase() === vanguardAddr &&
+          !consumedQuoteHashes.has(q.verified.quoteHash.toLowerCase()),
       );
 
       // Ensure we hold a real unexpired ML-DSA-87 signed Vanguard quote before pulling
       if (!vanguardQuote) {
+        const staleExisting = rawQuotes.find(
+          (q) => q.verified.quote.maker.toLowerCase() === vanguardAddr,
+        );
+        if (staleExisting) {
+          assertQuoteNotConsumed(staleExisting.verified.quoteHash, consumedQuoteHashes);
+        }
+
         const takerToken = getTokenBySymbol(takerTokenSymbol);
         const makerToken = getTokenBySymbol(makerTokenSymbol);
         const nowSec = Math.floor(Date.now() / 1000);
@@ -784,6 +858,8 @@ export default function HomePage() {
         setRawQuotes((prev) => [...prev, vanguardQuote!]);
       }
 
+      assertQuoteNotConsumed(vanguardQuote.verified.quoteHash, consumedQuoteHashes);
+
       // 1. Pull Vanguard's liquidity before quote expiry
       if (relayMode === 'live') {
         await triggerDemoRogueWithdraw(DEFAULT_RELAY_HTTP_URL, {
@@ -794,7 +870,10 @@ export default function HomePage() {
       setVanguardPulled(true);
 
       // 2. Execute slashMakerDefault (on-chain if deployed + QoreX, else deterministic simulation)
-      if (sessionMode === 'qorex' && hasLiveDesk && walletClient) {
+      if (sessionMode === 'qorex' && hasLiveDesk) {
+        if (!walletClient) {
+          throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+        }
         const slashRes = await executeSlashMakerDefault(
           walletClient,
           publicClient,
@@ -831,6 +910,12 @@ export default function HomePage() {
           mode: 'sandbox',
         });
       }
+
+      setConsumedQuoteHashes((prev) => {
+        const next = new Set(prev);
+        next.add(vanguardQuote!.verified.quoteHash.toLowerCase());
+        return next;
+      });
     } catch (err) {
       setDeskError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1025,6 +1110,7 @@ export default function HomePage() {
               auditorKemKeyHash={auditorIdentity.kemKeyHash}
               pqcStatus={pqcStatus}
               rankedQuotes={rankedQuotes}
+              consumedQuoteHashes={consumedQuoteHashes}
               selectedQuoteId={selectedQuoteId}
               onSelectQuote={setSelectedQuoteId}
               isSealingRfq={isSealingRfq}

@@ -7,6 +7,8 @@ import {
   ArrowUpFromLine,
   Copy,
   Check,
+  Eye,
+  EyeOff,
   ExternalLink,
   KeyRound,
   RefreshCw,
@@ -74,6 +76,8 @@ export function VaultPanel({
   const [stealthRecipient, setStealthRecipient] = useState<string>('');
   const [generatedStealthKey, setGeneratedStealthKey] = useState<Hex | null>(null);
   const [copiedStealth, setCopiedStealth] = useState(false);
+  const [revealStealthKey, setRevealStealthKey] = useState(false);
+  const [copiedStealthKey, setCopiedStealthKey] = useState(false);
 
   const [actionFeedback, setActionFeedback] = useState<{
     kind: 'success' | 'error';
@@ -86,6 +90,19 @@ export function VaultPanel({
     setStealthRecipient(fresh.address);
     setGeneratedStealthKey(fresh.privateKey);
     setCopiedStealth(false);
+    setRevealStealthKey(false);
+    setCopiedStealthKey(false);
+  };
+
+  const handleCopyStealthKey = async () => {
+    if (!generatedStealthKey) return;
+    try {
+      await navigator.clipboard.writeText(generatedStealthKey);
+      setCopiedStealthKey(true);
+      setTimeout(() => setCopiedStealthKey(false), 1800);
+    } catch {
+      // Clipboard unavailable in restricted context
+    }
   };
 
   const handleCopyStealth = async () => {
@@ -448,6 +465,8 @@ export function VaultPanel({
               onChange={(e) => {
                 setStealthRecipient(e.target.value);
                 setGeneratedStealthKey(null);
+                setRevealStealthKey(false);
+                setCopiedStealthKey(false);
               }}
               placeholder="0x... Custom Stealth Exit Address"
               className="min-w-0 flex-1 rounded border border-[#1E2A40] bg-[#0B0F17] px-2.5 py-1.5 font-mono text-[11px] text-[#E6EDF7] placeholder:text-[#586984] focus:border-cyan-500 focus:outline-none"
@@ -474,9 +493,55 @@ export function VaultPanel({
           </div>
 
           {generatedStealthKey && (
-            <div className="rounded border border-cyan-500/20 bg-cyan-500/5 px-2.5 py-1.5 font-mono text-[10px] text-cyan-200">
-              Ephemeral stealth key generated in browser RAM:{' '}
-              <span className="text-[#8899B4]">{shortHex(generatedStealthKey, 8, 6)}</span>
+            <div className="space-y-1.5 rounded border border-amber-500/35 bg-amber-500/5 p-2.5 font-mono text-[10px] text-amber-200">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-cyan-200">Ephemeral Stealth Exit Key (RAM only)</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRevealStealthKey((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded border border-[#1E2A40] bg-[#0B0F17] px-2 py-0.5 text-[10px] text-[#E6EDF7] hover:border-cyan-500/40"
+                  >
+                    {revealStealthKey ? (
+                      <>
+                        <EyeOff className="h-3 w-3" />
+                        Hide
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-3 w-3" />
+                        Reveal Key
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyStealthKey}
+                    className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-[#0B0F17] px-2 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/15"
+                  >
+                    {copiedStealthKey ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Copy Key
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div className="break-all rounded bg-[#070B12] px-2 py-1 text-[#E6EDF7]">
+                {revealStealthKey
+                  ? generatedStealthKey
+                  : `${generatedStealthKey.slice(0, 10)}${'•'.repeat(48)}${generatedStealthKey.slice(-6)}`}
+              </div>
+              <p className="font-sans text-[10px] text-amber-300/90">
+                Save this private key before calling withdrawTo on Chain 9800 — it exists only in
+                browser RAM and controls the withdrawn funds.
+              </p>
             </div>
           )}
 

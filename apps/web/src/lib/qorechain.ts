@@ -17,7 +17,7 @@ import { createConfig } from 'wagmi';
 import { connectorsForWallets } from '@rainbow-me/rainbowkit';
 import { injectedWallet, metaMaskWallet } from '@rainbow-me/rainbowkit/wallets';
 import { qorexWallet } from '@qorechain/qorex-rainbowkit';
-import { recipientOf, sealKeysFromSeed } from '@qorechain/qoreseal';
+import { generateSealKeys, recipientOf, sealKeysFromSeed } from '@qorechain/qoreseal';
 import { pqKeyFromSeed } from '@qorechain/qoresign';
 import {
   CHAIN_CONFIG,
@@ -171,6 +171,29 @@ export function deriveDeterministicIdentity(seedLabel: string): DerivedPqcIdenti
   };
   identityCache.set(seedLabel, identity);
   return identity;
+}
+
+export interface SessionKemIdentity {
+  address: Address;
+  kemKeys: KemSecretKey;
+  kemRecipient: KemRecipient;
+  kemKeyHash: Hex;
+}
+
+/**
+ * Generates an unpredictable CSPRNG per-session ML-KEM-1024 + X25519 keypair
+ * for a connected QoreX wallet using WebCrypto randomness (never derived from public address).
+ */
+export function createRandomSessionKemIdentity(address: Address): SessionKemIdentity {
+  const kemKeys = generateSealKeys();
+  const kemRecipient = recipientOf(kemKeys);
+  const kemKeyHash = computeKemKeyHash(kemRecipient);
+  return {
+    address: getAddress(address),
+    kemKeys,
+    kemRecipient,
+    kemKeyHash,
+  };
 }
 
 export function getDefaultAuditorIdentity(): DerivedPqcIdentity {
