@@ -111,7 +111,9 @@ describe('QoreChain Diana Testnet Config', () => {
     expect(pqVerify(pqKey.publicKey, tampered, sig)).toBe(false);
   });
 
-  it('probes live Chain 9800 tokens and PQC precompiles (0x0A01, 0x0A02)', async () => {
+  it.skipIf(process.env.QORE_LIVE_PROBE !== '1')(
+    'probes live Chain 9800 tokens and PQC precompiles (0x0A01, 0x0A02)',
+    async () => {
     const client = createPublicClient({
       transport: http(CHAIN_CONFIG.evmRpcUrl),
     });

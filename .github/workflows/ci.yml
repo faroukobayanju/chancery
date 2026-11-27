@@ -58,3 +58,9 @@ jobs:
 
       - name: Run workspace test suites
         run: pnpm -r test
+
+      - name: Live Chain 9800 RPC probe (informational)
+        continue-on-error: true
+        env:
+          QORE_LIVE_PROBE: '1'
+        run: pnpm --filter @qoredark/shared test -- src/__tests__/sdk-probe.test.ts

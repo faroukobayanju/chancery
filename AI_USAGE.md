@@ -41,7 +41,7 @@ QoreDark was directed by solo founder **`@faroukobayanju`** using a structured *
    └── Read-Only Adversarial Reviewer (caught Critical/Important bugs -> Fix Rounds -> Re-Review)
          │
 [5. Live QoreScan CBOM + Full Verification Gate]
-   └── Foundry (38/38) + Vitest (35/35) + tsc + Next.js build + CycloneDX 1.6 CBOM
+   └── Foundry (38/38) + Vitest (34 offline + 1 opt-in live Chain 9800 probe = 35) + tsc + Next.js build + CycloneDX 1.6 CBOM
 ```
 
 ### Independent Cross-Model Second Opinion: Two Broken Invariants Caught Pre-Code
@@ -77,12 +77,12 @@ Every entry below reflects an actual bug or vulnerability caught during probing 
 
 ## 4. Commit-Backed Verification Summary
 
-All suites execute without skipped tests or mocked PQC cryptography (`@qorechain/qoreseal` `ML-KEM-1024 + X25519` and `@qorechain/qoresign` `ML-DSA-87` run real cryptographic operations throughout TypeScript tests, and Foundry exercises full EVM bytecode + ABI parity):
+All suites execute **34 deterministic offline tests** (with real `@qorechain/qoreseal` `ML-KEM-1024 + X25519` and `@qorechain/qoresign` `ML-DSA-87` cryptography, plus full EVM bytecode + ABI parity in Foundry), alongside **1 opt-in live Chain `9800` RPC probe** (`35` Vitest tests total when `QORE_LIVE_PROBE=1` is enabled):
 
 | Layer | Command | Verified Result |
 |---|---|---|
 | **Smart Contracts (`contracts/`)** | `forge build --force && forge lint && forge test -vv` | **38 / 38 tests passing** (`PqcLib.t.sol`: 6, `QoreDarkDesk.Core.t.sol`: 13, `QoreDarkDesk.SlashingRooms.t.sol`: 11, `QoreDarkDesk.Layer2.t.sol`: 8); zero lint warnings |
-| **Shared Crypto & Chain 9800 Probe** | `pnpm --filter @qoredark/shared test` | **10 / 10 tests passing** (`sdk-probe.test.ts`: 4 incl. live `https://evm-testnet.qore.host` `0x...0a01`/`0x...0a02` & ERC-20 probe; `crypto.test.ts`: 6 incl. exact Solidity `quoteHash` & `nettedBatchHash` parity) |
+| **Shared Crypto (Offline) & Live Chain 9800 Probe** | `pnpm --filter @qoredark/shared test` / `QORE_LIVE_PROBE=1 pnpm --filter @qoredark/shared test` | **9 / 9 offline passing** (`1` gated live probe skipped cleanly by default); **10 / 10 passing** with `QORE_LIVE_PROBE=1` (`sdk-probe.test.ts` live `https://evm-testnet.qore.host` `0x...0a01`/`0x...0a02` & ERC-20 probe + `crypto.test.ts` exact Solidity `quoteHash` & `nettedBatchHash` parity) |
 | **Maker SDK** | `pnpm --filter @qoredark/maker-sdk test` | **8 / 8 tests passing** (private fill-rate pricing, global `inventoryGroupId` isolation, CLI key wiring, netting validation, concurrent RPC TOCTOU mutex) |
 | **Blind Relay & 3 Demo Desks** | `pnpm --filter @qoredark/relay test` | **6 / 6 tests passing** (zero-key WS routing, TTL eviction, `409` conflict, streaming `413`, capacity/hijack bounds, dual-`ML-DSA-87` netting routing) |
 | **Next.js Terminal & Inspector** | `pnpm --filter @qoredark/web test` | **11 / 11 tests passing** (ranking, rival decrypt failure, 1-byte tamper `AuditHashMismatchError`, CSPRNG QoreX KEM keys, WS verification, tranche & netting client guards) |

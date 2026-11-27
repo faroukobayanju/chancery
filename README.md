@@ -164,10 +164,13 @@ forge lint
 forge test -vv
 cd ..
 
-# TypeScript packages & apps (Vitest + TypeScript + Next.js production build)
+# TypeScript packages & apps (Vitest offline suite + TypeScript + Next.js production build)
 pnpm typecheck
 pnpm build
-pnpm -r test
+pnpm -r test                              # 34 deterministic offline tests (skips live RPC probe)
+
+# Optional live Chain 9800 RPC + PQC precompile (0x...0a01 / 0x...0a02) probe:
+QORE_LIVE_PROBE=1 pnpm --filter @qoredark/shared test
 ```
 
 ### 2. Run Locally (Blind Relay + 3 Maker Desks + Web Terminal)
@@ -205,6 +208,8 @@ DESK_ADDRESS=0x<DEPLOYED_DESK_ADDRESS> \
 DEPLOYER_PRIVATE_KEY=0x... \
 pnpm --filter @qoredark/relay seed:testnet
 ```
+
+> **Maker Gas & Deposit Funding Requirement:** `seed:testnet` submits `registerDeskPqcKey`, `depositNative` (`1 QOR` when funded > `1.5 QOR`), `postMakerBondNative` (`0.5 QOR`), and ERC-20 `approve`/`deposit`/`postMakerBond` transactions directly from the 3 Maker desk accounts (`Atlas`: `0x05b98DeeC47485aD582e9326aBFB4366F2d3a222`, `Bastion`: `0x03214b3600bC44795d1080b750b3Dab5B2442CDF`, `Vanguard`: `0xb87C8808caF7Df4d9EC26f888D48036041412625`). Before broadcasting, either fund those 3 deterministic Maker addresses with testnet `QOR` (and optional `fUSD`/`fETH`/`fBTC`) or override them with your own funded private keys via `ATLAS_PRIVATE_KEY`, `BASTION_PRIVATE_KEY`, and `VANGUARD_PRIVATE_KEY`.
 
 Then start the relay & frontend against your live deployment:
 
@@ -257,7 +262,7 @@ Only QoreChain kits and tooling **directly integrated and verified** in this rep
 ## Q1 2027 $10,000 QOR Association Grant Milestone Roadmap
 
 1. **Milestone 1 — Mainnet Launch & Security Verification (`qorechain-vladi`, Chain `9801`):** Complete independent external smart-contract audit of `QoreDarkDesk.sol`, pass two-stage QCAI verification, and deploy production Open & Institutional OTC Vaults on QoreChain Mainnet.
-2. **Milestone 2 — Native RWA Compliance (`@qorechain/asset-kit`):** Integrate `@qorechain/asset-kit` ERC-3643 / CMTAT transfer-compliance checks and ONCHAINID identity claims directly into `QoreDarkDesk` Room creation and automated `roomEpoch` revocation.
+2. **Milestone 2 — Native RWA Compliance (`QoreChain Asset Kit (ERC-3643 / CMTAT)`):** Integrate QoreChain Asset Kit (ERC-3643 / CMTAT) transfer-compliance checks and ONCHAINID identity claims directly into `QoreDarkDesk` Room creation and automated `roomEpoch` revocation.
 3. **Milestone 3 — `@qoredark/maker-sdk` Public Release & Liquidity Onboarding:** Publish `@qoredark/maker-sdk` to npm with hardware-key / KMS signer adapters and onboard the first 3 QoreChain validator & ecosystem treasury desks for live `QOR`/`fUSD`/`fETH`/`fBTC` block liquidity.
 
 ---
@@ -282,7 +287,7 @@ Only QoreChain kits and tooling **directly integrated and verified** in this rep
    - Toggle **`Institutional RWA Room — Room 1`** to show `RWA GATING ACTIVE`, `roomEpoch`, `auditorKemKeyHash`, and `0x0A02` gating.
 5. **`2:00 – 2:40` — Layer 2 Modes: Split-Tranche Stealth Escrow & Netted Batch Clearing:**
    - Under **4. Settlement Mode**, click **`Split Tranche`**, click **`Fresh Stealth Address`** (highlight RAM-only key reveal/copy), click **`Open Split-Tranche Escrow`**, advance block interval, and click **`Release Next Tranche`**.
-   - Switch to **`Netted Batch`**, click **`Stage 3 Offsetting Fills (+10 / -6 / +2 fETH)`**, click **`Open Netted Epoch Clearing Drawer`**, show **`6 gross legs → 2 net deltas · 0 fill prices in calldata`**, request Maker `ML-DSA-87` co-sign, and settle the netted epoch.
+   - Switch to **`Netted Batch`**, click **`Stage 3 Offsetting Fills (+10 / -6 / +2 fETH)`**, click **`Open Netted Epoch Clearing Drawer`**, show **`3 fills (6 gross legs) → 2 net deltas · 0 fill prices in calldata`**, request Maker `ML-DSA-87` co-sign, and settle the netted epoch.
 
 ---
 
