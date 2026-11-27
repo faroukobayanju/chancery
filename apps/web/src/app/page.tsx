@@ -60,6 +60,7 @@ import {
   getAnchoredAuditHash,
   getSandboxMakerDirectory,
   postRelayAuditBundle,
+  readProtocolFeeBps,
   readRoomInfo,
   readTakerStats,
   readTrancheEscrow,
@@ -194,6 +195,7 @@ export default function HomePage() {
   const [trancheEscrows, setTrancheEscrows] = useState<TrancheEscrowState[]>([]);
   const [releasingEscrowId, setReleasingEscrowId] = useState<Hex | null>(null);
   const [currentBlockNumber, setCurrentBlockNumber] = useState<bigint>(100n);
+  const [protocolFeeBps, setProtocolFeeBps] = useState<number>(0);
   const [vanguardPulled, setVanguardPulled] = useState<boolean>(false);
   const [auditEnvelope, setAuditEnvelope] = useState<SealedEnvelope | null>(null);
   const [auditBundleHash, setAuditBundleHash] = useState<Hex | null>(null);
@@ -245,25 +247,31 @@ export default function HomePage() {
         setPqcStatus(pqc);
 
         if (deskLive) {
-          const [bals, stats, rm] = await Promise.all([
+          const [bals, stats, rm, feeBps] = await Promise.all([
             readVaultBalances(publicClient, DEFAULT_DESK_ADDRESS, activeAddress),
             readTakerStats(publicClient, DEFAULT_DESK_ADDRESS, activeAddress),
             readRoomInfo(publicClient, DEFAULT_DESK_ADDRESS, roomId, activeAddress),
+            sessionMode === 'qorex'
+              ? readProtocolFeeBps(publicClient, DEFAULT_DESK_ADDRESS).catch(() => 0)
+              : Promise.resolve(0),
           ]);
           setOnchainBalances(bals);
           setOnchainStats(stats);
           setRoomInfo(rm);
+          setProtocolFeeBps(Number.isFinite(feeBps) ? feeBps : 0);
         } else {
           setRoomInfo(null);
+          setProtocolFeeBps(0);
         }
       } else {
         setPqcStatus(null);
         setRoomInfo(null);
+        setProtocolFeeBps(0);
       }
     } finally {
       setIsSyncingChain(false);
     }
-  }, [publicClient, activeAddress, roomId]);
+  }, [publicClient, activeAddress, roomId, sessionMode]);
 
   useEffect(() => {
     void syncChainState();
@@ -1325,6 +1333,7 @@ export default function HomePage() {
 
   const activeBalances = sessionMode === 'qorex' && hasLiveDesk ? onchainBalances : demoBalances;
   const activeStats = sessionMode === 'qorex' && hasLiveDesk ? onchainStats : demoStats;
+  const effectiveProtocolFeeBps = sessionMode === 'qorex' && hasLiveDesk ? protocolFeeBps : 0;
 
   return (
     <div className="min-h-screen bg-[#070B12] text-[#E6EDF7]">
@@ -1466,6 +1475,7 @@ export default function HomePage() {
               releasingEscrowId={releasingEscrowId}
               trancheEscrows={trancheEscrows}
               currentBlockNumber={currentBlockNumber}
+              protocolFeeBps={effectiveProtocolFeeBps}
               lastSettledReceipt={lastSettledReceipt}
               lastSlashReceipt={lastSlashReceipt}
               vanguardPulled={vanguardPulled}

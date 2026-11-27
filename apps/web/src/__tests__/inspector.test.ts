@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { type Address, type Hex, keccak256, hexToBytes } from 'viem';
+import {
+  type Address,
+  type Hex,
+  type PublicClient,
+  type WalletClient,
+  encodeAbiParameters,
+  encodeEventTopics,
+  hexToBytes,
+  keccak256,
+} from 'viem';
 import {
   CHAIN_CONFIG,
+  QORE_DARK_DESK_ABI,
   TOKENS,
   buildAndSealAuditBundle,
   computeKemKeyHash,
@@ -25,10 +35,13 @@ import {
   attemptRivalDecryption,
   buildDemoSeededVaultBalances,
   computeTrancheSchedule,
+  executeOpenTrancheEscrow,
+  executeReleaseTranche,
   flipCiphertextByte,
   generateRandomChunkBps,
   getSandboxMakerDirectory,
   inspectAuditBundle,
+  readProtocolFeeBps,
   runLocalPqcRfqRound,
   sortQuotesByBestPrice,
   validateChunkBps,
@@ -606,5 +619,172 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
     expect(validateMinBlockInterval(1n).valid).toBe(true);
     expect(validateMinBlockInterval(1000n).valid).toBe(true);
     expect(validateMinBlockInterval(1001n).valid).toBe(false);
+  });
+
+  it('executeOpenTrancheEscrow and executeReleaseTranche reject on reverted receipts and missing event logs', async () => {
+    const maker: Address = '0x1111111111111111111111111111111111111111';
+    const taker: Address = '0x2222222222222222222222222222222222222222';
+    const takerStealth: Address = '0x3333333333333333333333333333333333333333';
+    const deskAddress: Address = DEFAULT_DESK_ADDRESS;
+    const txHash: Hex = '0x9999999999999999999999999999999999999999999999999999999999999999';
+    const auditBundleHash: Hex = '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+    const escrowId: Hex = '0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
+
+    const verifiedQuote = makeStubVerifiedQuote({
+      maker,
+      makerAmount: 32_000n * 10n ** 6n,
+      takerAmount: 10n * 10n ** 18n,
+    });
+
+    const walletClient = {
+      account: { address: taker, type: 'json-rpc' as const },
+      chain: undefined,
+      writeContract: async () => txHash,
+    } as unknown as WalletClient;
+
+    const makePublicClient = (receipt: {
+      status: 'success' | 'reverted';
+      blockNumber: bigint;
+      logs: unknown[];
+    }): PublicClient =>
+      ({
+        waitForTransactionReceipt: async () => receipt,
+      }) as unknown as PublicClient;
+
+    const config = {
+      chunkBps: [3500, 4000, 2500],
+      minBlockInterval: 2n,
+      takerStealthRecipient: takerStealth,
+      makerStealthRecipient: maker,
+    };
+
+    // 1. Reverted receipt on openTrancheEscrow MUST reject
+    await expect(
+      executeOpenTrancheEscrow(
+        walletClient,
+        makePublicClient({ status: 'reverted', blockNumber: 123n, logs: [] }),
+        deskAddress,
+        verifiedQuote,
+        auditBundleHash,
+        config,
+      ),
+    ).rejects.toThrow(/revert/i);
+
+    // 2. Success receipt missing TrancheEscrowOpened log MUST reject (no silent computeTradeId fallback)
+    await expect(
+      executeOpenTrancheEscrow(
+        walletClient,
+        makePublicClient({ status: 'success', blockNumber: 123n, logs: [] }),
+        deskAddress,
+        verifiedQuote,
+        auditBundleHash,
+        config,
+      ),
+    ).rejects.toThrow(/TrancheEscrowOpened/i);
+
+    // 3. Reverted receipt on releaseTranche MUST reject
+    await expect(
+      executeReleaseTranche(
+        walletClient,
+        makePublicClient({ status: 'reverted', blockNumber: 124n, logs: [] }),
+        deskAddress,
+        escrowId,
+      ),
+    ).rejects.toThrow(/revert/i);
+
+    // 4. Success receipt missing TrancheReleased log MUST reject
+    await expect(
+      executeReleaseTranche(
+        walletClient,
+        makePublicClient({ status: 'success', blockNumber: 124n, logs: [] }),
+        deskAddress,
+        escrowId,
+      ),
+    ).rejects.toThrow(/TrancheReleased/i);
+
+    // 5. Success receipts WITH expected event logs resolve cleanly
+    const openTopics = encodeEventTopics({
+      abi: QORE_DARK_DESK_ABI,
+      eventName: 'TrancheEscrowOpened',
+      args: {
+        escrowId,
+        rfqId: verifiedQuote.quote.rfqId,
+        roomId: verifiedQuote.quote.roomId,
+      },
+    });
+    const openData = encodeAbiParameters(
+      [
+        { type: 'address', name: 'maker' },
+        { type: 'address', name: 'taker' },
+        { type: 'uint8', name: 'chunkCount' },
+        { type: 'uint64', name: 'minBlockInterval' },
+        { type: 'bytes32', name: 'auditBundleHash' },
+      ],
+      [maker, taker, 3, 2n, auditBundleHash],
+    );
+    const openRes = await executeOpenTrancheEscrow(
+      walletClient,
+      makePublicClient({
+        status: 'success',
+        blockNumber: 123n,
+        logs: [{ address: deskAddress, topics: openTopics, data: openData }],
+      }),
+      deskAddress,
+      verifiedQuote,
+      auditBundleHash,
+      config,
+    );
+    expect(openRes).toEqual({ txHash, escrowId, blockNumber: 123n });
+
+    const releaseTopics = encodeEventTopics({
+      abi: QORE_DARK_DESK_ABI,
+      eventName: 'TrancheReleased',
+      args: {
+        escrowId,
+        trancheIndex: 0,
+        caller: taker,
+      },
+    });
+    const releaseData = encodeAbiParameters(
+      [
+        { type: 'uint8', name: 'releasedCount' },
+        { type: 'uint8', name: 'totalTranches' },
+      ],
+      [1, 3],
+    );
+    const releaseRes = await executeReleaseTranche(
+      walletClient,
+      makePublicClient({
+        status: 'success',
+        blockNumber: 125n,
+        logs: [{ address: deskAddress, topics: releaseTopics, data: releaseData }],
+      }),
+      deskAddress,
+      escrowId,
+    );
+    expect(releaseRes).toEqual({
+      txHash,
+      blockNumber: 125n,
+      releasedCount: 1,
+      totalTranches: 3,
+    });
+
+    // 6. readProtocolFeeBps reads protocolFeeBps from QoreDarkDesk and feeds computeTrancheSchedule
+    const feeClient = {
+      readContract: async (params: { functionName: string }) =>
+        params.functionName === 'protocolFeeBps' ? 25n : 0n,
+    } as unknown as PublicClient;
+    const feeBps = await readProtocolFeeBps(feeClient, deskAddress);
+    expect(feeBps).toBe(25);
+    const livePreview = computeTrancheSchedule(
+      verifiedQuote.quote.makerAmount,
+      verifiedQuote.quote.takerAmount,
+      config.chunkBps,
+      feeBps,
+    );
+    expect(livePreview.protocolFee).toBe((verifiedQuote.quote.makerAmount * 25n) / 10_000n);
+    expect(livePreview.makerChunks.reduce((a, b) => a + b, 0n)).toBe(
+      verifiedQuote.quote.makerAmount - livePreview.protocolFee,
+    );
   });
 });

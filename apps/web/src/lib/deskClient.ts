@@ -1342,15 +1342,19 @@ export async function executeOpenTrancheEscrow(
   });
 
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`openTrancheEscrow transaction reverted (${txHash})`);
+  }
   const logs = parseEventLogs({
     abi: QORE_DARK_DESK_ABI,
     logs: receipt.logs,
     eventName: 'TrancheEscrowOpened',
   });
 
-  const escrowId =
-    logs[0]?.args.escrowId ??
-    computeTradeId(verifiedQuote.quoteHash, auditBundleHash, receipt.blockNumber);
+  const escrowId = logs[0]?.args.escrowId;
+  if (!escrowId) {
+    throw new Error(`TrancheEscrowOpened event log missing from receipt (${txHash})`);
+  }
 
   return { txHash, escrowId, blockNumber: receipt.blockNumber };
 }
@@ -1375,17 +1379,25 @@ export async function executeReleaseTranche(
   });
 
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`releaseTranche transaction reverted (${txHash})`);
+  }
   const logs = parseEventLogs({
     abi: QORE_DARK_DESK_ABI,
     logs: receipt.logs,
     eventName: 'TrancheReleased',
   });
 
+  const releasedEvent = logs[0]?.args;
+  if (!releasedEvent) {
+    throw new Error(`TrancheReleased event log missing from receipt (${txHash})`);
+  }
+
   return {
     txHash,
     blockNumber: receipt.blockNumber,
-    releasedCount: Number(logs[0]?.args.releasedCount ?? 0),
-    totalTranches: Number(logs[0]?.args.totalTranches ?? 0),
+    releasedCount: Number(releasedEvent.releasedCount),
+    totalTranches: Number(releasedEvent.totalTranches),
   };
 }
 

@@ -85,6 +85,7 @@ export interface RfqDeskProps {
   releasingEscrowId: Hex | null;
   trancheEscrows: TrancheEscrowState[];
   currentBlockNumber: bigint;
+  protocolFeeBps: number;
   lastSettledReceipt: SettledTradeReceipt | null;
   lastSlashReceipt: SlashedBondReceipt | null;
   vanguardPulled: boolean;
@@ -137,6 +138,7 @@ export function RfqDesk({
   releasingEscrowId,
   trancheEscrows,
   currentBlockNumber,
+  protocolFeeBps = 0,
   lastSettledReceipt,
   lastSlashReceipt,
   vanguardPulled,
@@ -233,7 +235,7 @@ export function RfqDesk({
         selectedQuote.verified.quote.makerAmount,
         selectedQuote.verified.quote.takerAmount,
         chunkBps,
-        0,
+        protocolFeeBps,
       );
     } catch {
       return null;
