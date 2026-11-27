@@ -1,0 +1,60 @@
+name: QoreDark CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  contracts:
+    name: Contracts (Foundry)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - name: Checkout repository with Foundry submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry toolchain
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Build smart contracts
+        run: forge build --force
+
+      - name: Lint smart contracts
+        run: forge lint
+
+      - name: Run Foundry test suite
+        run: forge test -vv
+
+  workspace:
+    name: Workspace (TypeScript, Build & Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '11'
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck workspace packages
+        run: pnpm typecheck
+
+      - name: Build workspace packages & Next.js terminal
+        run: pnpm build
+
+      - name: Run workspace test suites
+        run: pnpm -r test
