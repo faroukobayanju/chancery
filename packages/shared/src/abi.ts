@@ -69,6 +69,45 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "MAX_TRANCHES",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_TRANCHE_BLOCK_INTERVAL",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_TRANCHES",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "NATIVE_TOKEN",
     "inputs": [],
     "outputs": [
@@ -388,6 +427,82 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "getTrancheEscrow",
+    "inputs": [
+      {
+        "name": "escrowId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct QoreDarkDesk.TrancheEscrow",
+        "components": [
+          {
+            "name": "maker",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "taker",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "makerToken",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "takerToken",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "takerStealthRecipient",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "makerStealthRecipient",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "makerChunks",
+            "type": "uint256[]",
+            "internalType": "uint256[]"
+          },
+          {
+            "name": "takerChunks",
+            "type": "uint256[]",
+            "internalType": "uint256[]"
+          },
+          {
+            "name": "minBlockInterval",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "lastReleaseBlock",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "releasedCount",
+            "type": "uint8",
+            "internalType": "uint8"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "groupConsumed",
     "inputs": [
       {
@@ -436,6 +551,30 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "makerStealthRecipients",
+    "inputs": [
+      {
+        "name": "maker",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "stealthRecipient",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "authorized",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "nextRoomId",
     "inputs": [],
     "outputs": [
@@ -446,6 +585,122 @@ export const QORE_DARK_DESK_ABI = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "openTrancheEscrow",
+    "inputs": [
+      {
+        "name": "q",
+        "type": "tuple",
+        "internalType": "struct QoreDarkDesk.Quote",
+        "components": [
+          {
+            "name": "rfqId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "roomId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "roomEpoch",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "maker",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "taker",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "makerToken",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "makerAmount",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "takerToken",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "takerAmount",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "deadline",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "nonce",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "inventoryGroupId",
+            "type": "uint64",
+            "internalType": "uint64"
+          }
+        ]
+      },
+      {
+        "name": "makerSig",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "makerPubKey",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "auditBundleHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "takerStealthRecipient",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "makerStealthRecipient",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "chunkBps",
+        "type": "uint16[]",
+        "internalType": "uint16[]"
+      },
+      {
+        "name": "minBlockInterval",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "escrowId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -658,6 +913,19 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "function",
+    "name": "releaseTranche",
+    "inputs": [
+      {
+        "name": "escrowId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "renounceOwnership",
     "inputs": [],
     "outputs": [],
@@ -743,6 +1011,24 @@ export const QORE_DARK_DESK_ABI = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "setMakerStealthRecipient",
+    "inputs": [
+      {
+        "name": "stealthRecipient",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "authorized",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -901,6 +1187,65 @@ export const QORE_DARK_DESK_ABI = [
         "name": "settledNotional",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "trancheEscrows",
+    "inputs": [
+      {
+        "name": "escrowId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "maker",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "taker",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "makerToken",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "takerToken",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "takerStealthRecipient",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "makerStealthRecipient",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "minBlockInterval",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "lastReleaseBlock",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "releasedCount",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ],
     "stateMutability": "view"
@@ -1141,6 +1486,31 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "event",
+    "name": "MakerStealthRecipientUpdated",
+    "inputs": [
+      {
+        "name": "maker",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "stealthRecipient",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "authorized",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "OwnershipTransferred",
     "inputs": [
       {
@@ -1297,6 +1667,123 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "event",
+    "name": "TrancheEscrowOpened",
+    "inputs": [
+      {
+        "name": "escrowId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "rfqId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "roomId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "maker",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "taker",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "chunkCount",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      },
+      {
+        "name": "minBlockInterval",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      },
+      {
+        "name": "auditBundleHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "TrancheFallbackCredited",
+    "inputs": [
+      {
+        "name": "escrowId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "recipient",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "TrancheReleased",
+    "inputs": [
+      {
+        "name": "escrowId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "trancheIndex",
+        "type": "uint8",
+        "indexed": true,
+        "internalType": "uint8"
+      },
+      {
+        "name": "releasedCount",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      },
+      {
+        "name": "totalTranches",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      },
+      {
+        "name": "caller",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Withdrawn",
     "inputs": [
       {
@@ -1333,6 +1820,16 @@ export const QORE_DARK_DESK_ABI = [
   },
   {
     "type": "error",
+    "name": "EscrowAlreadyCompleted",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "EscrowNotFound",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "FeeTooHigh",
     "inputs": []
   },
@@ -1364,6 +1861,11 @@ export const QORE_DARK_DESK_ABI = [
   {
     "type": "error",
     "name": "InsufficientTakerBalance",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "IntervalNotElapsed",
     "inputs": []
   },
   {
@@ -1404,6 +1906,11 @@ export const QORE_DARK_DESK_ABI = [
   {
     "type": "error",
     "name": "InvalidToken",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidTrancheConfig",
     "inputs": []
   },
   {
@@ -1507,6 +2014,11 @@ export const QORE_DARK_DESK_ABI = [
   {
     "type": "error",
     "name": "StaleRoomEpoch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "UnauthorizedMakerStealthRecipient",
     "inputs": []
   },
   {

@@ -119,6 +119,48 @@ export type FirmQuote = VerifiedQuote;
 
 export type SettlementMode = 'instant' | 'tranche' | 'netted';
 
+export interface TrancheConfig {
+  /** Basis-point weights (2..5 entries, each > 0, summing to 10_000). */
+  chunkBps: readonly number[];
+  /** Minimum EVM blocks elapsed between tranche releases (1..1000). */
+  minBlockInterval: bigint;
+  /** Taker's destination stealth EVM address for `makerToken` payouts. */
+  takerStealthRecipient: Address;
+  /** Maker's authorized destination address for `takerToken` payouts. */
+  makerStealthRecipient: Address;
+}
+
+export interface OnchainTrancheEscrow {
+  maker: Address;
+  taker: Address;
+  makerToken: Address;
+  takerToken: Address;
+  takerStealthRecipient: Address;
+  makerStealthRecipient: Address;
+  makerChunks: readonly bigint[];
+  takerChunks: readonly bigint[];
+  minBlockInterval: bigint;
+  lastReleaseBlock: bigint;
+  releasedCount: number;
+}
+
+export interface TrancheEscrowState extends OnchainTrancheEscrow {
+  escrowId: Hex;
+  rfqId: Hex;
+  roomId: bigint;
+  quoteHash: Hex;
+  auditBundleHash: Hex;
+  chunkBps: readonly number[];
+  protocolFee: bigint;
+  netMakerAmount: bigint;
+  takerAmount: bigint;
+  mode: 'onchain' | 'sandbox';
+  openTxHash?: Hex;
+  releaseTxHashes: readonly Hex[];
+  deskName?: string;
+  openedAtMs: number;
+}
+
 export interface AuditQuoteRecord {
   quote: Quote;
   quoteHash: Hex;

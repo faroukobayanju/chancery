@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, usePublicClient, useWalletClient } from 'wagmi';
-import { hexToBytes, type Address, type Hex } from 'viem';
+import { getAddress, hexToBytes, type Address, type Hex } from 'viem';
 import {
   CHAIN_CONFIG,
   PROTOCOL_CONSTANTS,
@@ -21,6 +21,7 @@ import {
   type RfqPayload,
   type SealedEnvelope,
   type TokenSymbol,
+  type TrancheEscrowState,
 } from '@qoredark/shared';
 import {
   DEFAULT_DESK_ADDRESS,
@@ -44,9 +45,12 @@ import {
   assertQuoteNotConsumed,
   buildDemoSeededVaultBalances,
   buildRandomRfqId,
+  computeTrancheSchedule,
   depositErc20ToVault,
   depositNativeToVault,
   executeFillQuote,
+  executeOpenTrancheEscrow,
+  executeReleaseTranche,
   executeSlashMakerDefault,
   fetchRelayAuditBundle,
   fetchRelayHealth,
@@ -58,11 +62,14 @@ import {
   postRelayAuditBundle,
   readRoomInfo,
   readTakerStats,
+  readTrancheEscrow,
   readVaultBalances,
   sortQuotesByBestPrice,
   triggerDemoRogueWithdraw,
+  validateChunkBps,
   validateDeliveredQuote,
   validateDemoSettlement,
+  validateMinBlockInterval,
   withdrawToStealth,
   type DecryptedDeskQuote,
   type OnchainRoomInfo,
@@ -184,6 +191,9 @@ export default function HomePage() {
   const [lastSettledReceipt, setLastSettledReceipt] = useState<SettledTradeReceipt | null>(null);
   const [lastSlashReceipt, setLastSlashReceipt] = useState<SlashedBondReceipt | null>(null);
   const [consumedQuoteHashes, setConsumedQuoteHashes] = useState<Set<string>>(() => new Set());
+  const [trancheEscrows, setTrancheEscrows] = useState<TrancheEscrowState[]>([]);
+  const [releasingEscrowId, setReleasingEscrowId] = useState<Hex | null>(null);
+  const [currentBlockNumber, setCurrentBlockNumber] = useState<bigint>(100n);
   const [vanguardPulled, setVanguardPulled] = useState<boolean>(false);
   const [auditEnvelope, setAuditEnvelope] = useState<SealedEnvelope | null>(null);
   const [auditBundleHash, setAuditBundleHash] = useState<Hex | null>(null);
@@ -221,8 +231,14 @@ export default function HomePage() {
   const syncChainState = useCallback(async () => {
     setIsSyncingChain(true);
     try {
-      const deskLive = await hasLiveDeskContract(publicClient, DEFAULT_DESK_ADDRESS);
+      const [deskLive, liveBlock] = await Promise.all([
+        hasLiveDeskContract(publicClient, DEFAULT_DESK_ADDRESS),
+        publicClient.getBlockNumber().catch(() => null),
+      ]);
       setHasLiveDesk(deskLive);
+      if (liveBlock !== null) {
+        setCurrentBlockNumber((prev) => (liveBlock > prev ? liveBlock : prev));
+      }
 
       if (activeAddress) {
         const pqc = await queryPqcKeyStatus(publicClient, activeAddress);
@@ -252,6 +268,62 @@ export default function HomePage() {
   useEffect(() => {
     void syncChainState();
   }, [syncChainState]);
+
+  const refreshBlockAndActiveEscrows = useCallback(async () => {
+    const liveBlock = await publicClient.getBlockNumber().catch(() => null);
+    if (liveBlock !== null) {
+      setCurrentBlockNumber((prev) => (liveBlock > prev ? liveBlock : prev));
+    }
+
+    if (!hasLiveDesk) return;
+    const incompleteOnchain = trancheEscrows.filter(
+      (e) => e.mode === 'onchain' && e.releasedCount < e.makerChunks.length,
+    );
+    if (incompleteOnchain.length === 0) return;
+
+    const updates = await Promise.all(
+      incompleteOnchain.map(async (escrow) => {
+        try {
+          const refreshed = await readTrancheEscrow(
+            publicClient,
+            DEFAULT_DESK_ADDRESS,
+            escrow.escrowId,
+          );
+          return { escrowId: escrow.escrowId, refreshed };
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    setTrancheEscrows((prev) =>
+      prev.map((item) => {
+        const match = updates.find((u) => u && u.escrowId === item.escrowId);
+        if (!match) return item;
+        return {
+          ...item,
+          releasedCount: match.refreshed.releasedCount,
+          lastReleaseBlock: match.refreshed.lastReleaseBlock,
+        };
+      }),
+    );
+  }, [publicClient, hasLiveDesk, trancheEscrows]);
+
+  const hasActiveOnchainEscrow = useMemo(
+    () =>
+      trancheEscrows.some(
+        (e) => e.mode === 'onchain' && e.releasedCount < e.makerChunks.length,
+      ),
+    [trancheEscrows],
+  );
+
+  useEffect(() => {
+    if (!hasActiveOnchainEscrow) return;
+    const timer = setInterval(() => {
+      void refreshBlockAndActiveEscrows();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [hasActiveOnchainEscrow, refreshBlockAndActiveEscrows]);
 
   // Connect to Blind Relay WS + HTTP with graceful Local PQC Sandbox fallback
   const connectToRelay = useCallback(async () => {
@@ -615,6 +687,77 @@ export default function HomePage() {
     }
   };
 
+  const sealWinnerAuditBundle = async (
+    rfq: RfqPayload,
+    winner: DecryptedDeskQuote,
+    mode: 'instant' | 'tranche',
+  ) => {
+    const bundlePayload: AuditBundlePayload = {
+      version: 1,
+      rfq,
+      winningQuoteHash: winner.verified.quoteHash,
+      allQuotes: rankedQuotes.map((entry) => ({
+        quote: entry.verified.quote,
+        quoteHash: entry.verified.quoteHash,
+        makerSignatureHex: entry.verified.makerSignatureHex,
+        makerPublicKeyHex: entry.verified.makerPublicKeyHex,
+        selected: entry.verified.quoteHash === winner.verified.quoteHash,
+      })),
+      settlementMode: mode,
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    return buildAndSealAuditBundle(bundlePayload, auditorIdentity.kemRecipient);
+  };
+
+  const finalizeSettlementAudit = async (params: {
+    tradeId: Hex;
+    winner: DecryptedDeskQuote;
+    sealedAudit: SealedEnvelope;
+    bundleHash: Hex;
+    anchoredHash: Hex;
+    txHash?: Hex;
+    settleMode: 'onchain' | 'sandbox';
+    settlementMode: 'instant' | 'tranche';
+  }) => {
+    setConsumedQuoteHashes((prev) => {
+      const next = new Set(prev);
+      next.add(params.winner.verified.quoteHash.toLowerCase());
+      return next;
+    });
+
+    if (relayMode === 'live') {
+      try {
+        await postRelayAuditBundle(DEFAULT_RELAY_HTTP_URL, params.tradeId, params.sealedAudit);
+      } catch {
+        // Retain sealed bundle locally even if relay storage rejects/times out
+      }
+    } else {
+      setWiretapEvents((prev) => [
+        ...prev.slice(-79),
+        {
+          type: 'wiretap:event',
+          channel: 'audit',
+          envelope: serializeEnvelope(params.sealedAudit),
+          observedAt: Date.now(),
+        },
+      ]);
+    }
+
+    setAuditEnvelope(params.sealedAudit);
+    setAuditBundleHash(params.bundleHash);
+    setOnchainAnchoredHash(params.anchoredHash);
+    setLastSettledReceipt({
+      tradeId: params.tradeId,
+      quoteHash: params.winner.verified.quoteHash,
+      auditBundleHash: params.bundleHash,
+      txHash: params.txHash,
+      mode: params.settleMode,
+      settlementMode: params.settlementMode,
+      winningQuote: params.winner,
+      settledAtMs: Date.now(),
+    });
+  };
+
   // Atomic DvP Settlement + Audit Bundle Sealing
   const handleExecuteAtomicDvp = async (winner: DecryptedDeskQuote) => {
     if (!activeRfq) return;
@@ -624,11 +767,11 @@ export default function HomePage() {
     try {
       assertQuoteNotConsumed(winner.verified.quoteHash, consumedQuoteHashes);
 
-      if (sessionMode === 'qorex' && hasLiveDesk && !walletClient) {
+      const isLiveExecution = sessionMode === 'qorex' && hasLiveDesk;
+      if (isLiveExecution && !walletClient) {
         throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
       }
-
-      if (!(sessionMode === 'qorex' && hasLiveDesk)) {
+      if (!isLiveExecution) {
         validateDemoSettlement(
           winner.verified.quote,
           winner.verified.quoteHash,
@@ -637,24 +780,10 @@ export default function HomePage() {
         );
       }
 
-      const bundlePayload: AuditBundlePayload = {
-        version: 1,
-        rfq: activeRfq,
-        winningQuoteHash: winner.verified.quoteHash,
-        allQuotes: rankedQuotes.map((entry) => ({
-          quote: entry.verified.quote,
-          quoteHash: entry.verified.quoteHash,
-          makerSignatureHex: entry.verified.makerSignatureHex,
-          makerPublicKeyHex: entry.verified.makerPublicKeyHex,
-          selected: entry.verified.quoteHash === winner.verified.quoteHash,
-        })),
-        settlementMode: 'instant',
-        createdAt: Math.floor(Date.now() / 1000),
-      };
-
-      const { envelope: sealedAudit, bundleHash } = await buildAndSealAuditBundle(
-        bundlePayload,
-        auditorIdentity.kemRecipient,
+      const { envelope: sealedAudit, bundleHash } = await sealWinnerAuditBundle(
+        activeRfq,
+        winner,
+        'instant',
       );
 
       let txHash: Hex | undefined;
@@ -662,10 +791,8 @@ export default function HomePage() {
       let anchoredHash: Hex = bundleHash;
       let settleMode: 'onchain' | 'sandbox' = 'sandbox';
 
-      if (sessionMode === 'qorex' && hasLiveDesk) {
-        if (!walletClient) {
-          throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
-        }
+      if (isLiveExecution) {
+        if (!walletClient) throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
         const res = await executeFillQuote(
           walletClient,
           publicClient,
@@ -692,16 +819,10 @@ export default function HomePage() {
         setDemoBalances((prev) =>
           prev.map((row) => {
             if (payCfg && row.symbol === payCfg.symbol) {
-              return {
-                ...row,
-                vaultBalance: row.vaultBalance - q.takerAmount,
-              };
+              return { ...row, vaultBalance: row.vaultBalance - q.takerAmount };
             }
             if (recvCfg && row.symbol === recvCfg.symbol) {
-              return {
-                ...row,
-                vaultBalance: row.vaultBalance + q.makerAmount,
-              };
+              return { ...row, vaultBalance: row.vaultBalance + q.makerAmount };
             }
             return row;
           }),
@@ -713,47 +834,273 @@ export default function HomePage() {
         }));
       }
 
-      setConsumedQuoteHashes((prev) => {
-        const next = new Set(prev);
-        next.add(winner.verified.quoteHash.toLowerCase());
-        return next;
-      });
-
-      if (relayMode === 'live') {
-        try {
-          await postRelayAuditBundle(DEFAULT_RELAY_HTTP_URL, tradeId, sealedAudit);
-        } catch {
-          // Retain sealed bundle locally even if relay storage rejects/times out
-        }
-      } else {
-        setWiretapEvents((prev) => [
-          ...prev.slice(-79),
-          {
-            type: 'wiretap:event',
-            channel: 'audit',
-            envelope: serializeEnvelope(sealedAudit),
-            observedAt: Date.now(),
-          },
-        ]);
-      }
-
-      setAuditEnvelope(sealedAudit);
-      setAuditBundleHash(bundleHash);
-      setOnchainAnchoredHash(anchoredHash);
-      setLastSettledReceipt({
+      await finalizeSettlementAudit({
         tradeId,
-        quoteHash: winner.verified.quoteHash,
-        auditBundleHash: bundleHash,
+        winner,
+        sealedAudit,
+        bundleHash,
+        anchoredHash,
         txHash,
-        mode: settleMode,
-        winningQuote: winner,
-        settledAtMs: Date.now(),
+        settleMode,
+        settlementMode: 'instant',
       });
     } catch (err) {
       setDeskError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsSettling(false);
     }
+  };
+
+  // Layer 2: Split-Tranche Stealth Escrow Opening
+  const handleOpenTrancheEscrow = async (
+    winner: DecryptedDeskQuote,
+    config: {
+      chunkBps: number[];
+      minBlockInterval: bigint;
+      takerStealthRecipient: Address;
+    },
+  ) => {
+    if (!activeRfq) return;
+    setDeskError(null);
+    setIsSettling(true);
+
+    try {
+      assertQuoteNotConsumed(winner.verified.quoteHash, consumedQuoteHashes);
+      const bpsCheck = validateChunkBps(config.chunkBps);
+      if (!bpsCheck.valid) throw new Error(bpsCheck.reason);
+      const intervalCheck = validateMinBlockInterval(config.minBlockInterval);
+      if (!intervalCheck.valid) throw new Error(intervalCheck.reason);
+
+      const takerStealth = getAddress(config.takerStealthRecipient);
+      if (takerStealth === '0x0000000000000000000000000000000000000000') {
+        throw new Error('Taker stealth recipient must be non-zero');
+      }
+      const makerStealth = getAddress(winner.verified.quote.maker);
+
+      const isLiveExecution = sessionMode === 'qorex' && hasLiveDesk;
+      if (isLiveExecution && !walletClient) {
+        throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+      }
+      if (!isLiveExecution) {
+        validateDemoSettlement(
+          winner.verified.quote,
+          winner.verified.quoteHash,
+          demoBalances,
+          consumedQuoteHashes,
+        );
+      }
+
+      const { envelope: sealedAudit, bundleHash } = await sealWinnerAuditBundle(
+        activeRfq,
+        winner,
+        'tranche',
+      );
+
+      const q = winner.verified.quote;
+      let txHash: Hex | undefined;
+      let escrowId: Hex;
+      let anchoredHash: Hex = bundleHash;
+      let settleMode: 'onchain' | 'sandbox' = 'sandbox';
+      let escrowState: TrancheEscrowState;
+
+      if (isLiveExecution) {
+        if (!walletClient) throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+        const res = await executeOpenTrancheEscrow(
+          walletClient,
+          publicClient,
+          DEFAULT_DESK_ADDRESS,
+          winner.verified,
+          bundleHash,
+          {
+            chunkBps: config.chunkBps,
+            minBlockInterval: config.minBlockInterval,
+            takerStealthRecipient: takerStealth,
+            makerStealthRecipient: makerStealth,
+          },
+        );
+        txHash = res.txHash;
+        escrowId = res.escrowId;
+        settleMode = 'onchain';
+        setCurrentBlockNumber((prev) => (res.blockNumber > prev ? res.blockNumber : prev));
+
+        const onchain = await readTrancheEscrow(publicClient, DEFAULT_DESK_ADDRESS, escrowId);
+        const netMakerAmount = onchain.makerChunks.reduce((acc, v) => acc + v, 0n);
+        const protocolFee = q.makerAmount - netMakerAmount;
+
+        try {
+          anchoredHash = await getAnchoredAuditHash(publicClient, DEFAULT_DESK_ADDRESS, escrowId);
+        } catch {
+          anchoredHash = bundleHash;
+        }
+
+        escrowState = {
+          ...onchain,
+          escrowId,
+          rfqId: q.rfqId,
+          roomId: q.roomId,
+          quoteHash: winner.verified.quoteHash,
+          auditBundleHash: bundleHash,
+          chunkBps: [...config.chunkBps],
+          protocolFee,
+          netMakerAmount,
+          takerAmount: q.takerAmount,
+          mode: 'onchain',
+          openTxHash: txHash,
+          releaseTxHashes: [],
+          deskName: winner.deskName,
+          openedAtMs: Date.now(),
+        };
+        await syncChainState();
+      } else {
+        const liveBlock = await publicClient.getBlockNumber().catch(() => null);
+        const openBlock =
+          liveBlock !== null && liveBlock > currentBlockNumber ? liveBlock : currentBlockNumber;
+        setCurrentBlockNumber(openBlock);
+
+        escrowId = computeTradeId(winner.verified.quoteHash, bundleHash, openBlock);
+        const schedule = computeTrancheSchedule(q.makerAmount, q.takerAmount, config.chunkBps, 0);
+
+        const payCfg = getTokenByAddress(q.takerToken);
+        setDemoBalances((prev) =>
+          prev.map((row) =>
+            payCfg && row.symbol === payCfg.symbol
+              ? { ...row, vaultBalance: row.vaultBalance - q.takerAmount }
+              : row,
+          ),
+        );
+        setDemoStats((prev) => ({
+          settledFills: prev.settledFills + 1n,
+          trancheAborts: prev.trancheAborts,
+          settledNotional: prev.settledNotional + q.takerAmount,
+        }));
+
+        escrowState = {
+          escrowId,
+          rfqId: q.rfqId,
+          roomId: q.roomId,
+          quoteHash: winner.verified.quoteHash,
+          auditBundleHash: bundleHash,
+          maker: getAddress(q.maker),
+          taker: getAddress(q.taker),
+          makerToken: getAddress(q.makerToken),
+          takerToken: getAddress(q.takerToken),
+          takerStealthRecipient: takerStealth,
+          makerStealthRecipient: makerStealth,
+          makerChunks: schedule.makerChunks,
+          takerChunks: schedule.takerChunks,
+          chunkBps: [...config.chunkBps],
+          minBlockInterval: config.minBlockInterval,
+          lastReleaseBlock: openBlock,
+          releasedCount: 0,
+          protocolFee: schedule.protocolFee,
+          netMakerAmount: schedule.netMakerAmount,
+          takerAmount: q.takerAmount,
+          mode: 'sandbox',
+          releaseTxHashes: [],
+          deskName: winner.deskName,
+          openedAtMs: Date.now(),
+        };
+      }
+
+      setTrancheEscrows((prev) => [escrowState, ...prev]);
+
+      await finalizeSettlementAudit({
+        tradeId: escrowId,
+        winner,
+        sealedAudit,
+        bundleHash,
+        anchoredHash,
+        txHash,
+        settleMode,
+        settlementMode: 'tranche',
+      });
+    } catch (err) {
+      setDeskError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSettling(false);
+    }
+  };
+
+  // Layer 2: Permissionless Tranche Release Crank
+  const handleReleaseTranche = async (escrowId: Hex) => {
+    const target = trancheEscrows.find((e) => e.escrowId === escrowId);
+    if (!target || target.releasedCount >= target.makerChunks.length) return;
+
+    setDeskError(null);
+    setReleasingEscrowId(escrowId);
+    try {
+      if (target.mode === 'onchain') {
+        if (!walletClient) {
+          throw new Error(QOREX_SIGNER_UNAVAILABLE_MSG);
+        }
+        const res = await executeReleaseTranche(
+          walletClient,
+          publicClient,
+          DEFAULT_DESK_ADDRESS,
+          escrowId,
+        );
+        const refreshed = await readTrancheEscrow(publicClient, DEFAULT_DESK_ADDRESS, escrowId);
+        setCurrentBlockNumber((prev) => (res.blockNumber > prev ? res.blockNumber : prev));
+        setTrancheEscrows((prev) =>
+          prev.map((item) =>
+            item.escrowId === escrowId
+              ? {
+                  ...item,
+                  releasedCount: refreshed.releasedCount,
+                  lastReleaseBlock: refreshed.lastReleaseBlock,
+                  releaseTxHashes: [...item.releaseTxHashes, res.txHash],
+                }
+              : item,
+          ),
+        );
+        await syncChainState();
+      } else {
+        const nextUnlockBlock = target.lastReleaseBlock + target.minBlockInterval;
+        if (currentBlockNumber < nextUnlockBlock) {
+          throw new Error(
+            `IntervalNotElapsed: wait until block #${nextUnlockBlock.toString()} (currently #${currentBlockNumber.toString()})`,
+          );
+        }
+        const idx = target.releasedCount;
+        const makerOut = target.makerChunks[idx];
+        const recvCfg = getTokenByAddress(target.makerToken);
+
+        if (
+          recvCfg &&
+          activeAddress &&
+          target.takerStealthRecipient.toLowerCase() === activeAddress.toLowerCase()
+        ) {
+          setDemoBalances((prev) =>
+            prev.map((row) =>
+              row.symbol === recvCfg.symbol
+                ? { ...row, walletBalance: row.walletBalance + makerOut }
+                : row,
+            ),
+          );
+        }
+
+        setTrancheEscrows((prev) =>
+          prev.map((item) =>
+            item.escrowId === escrowId
+              ? {
+                  ...item,
+                  releasedCount: idx + 1,
+                  lastReleaseBlock: currentBlockNumber,
+                }
+              : item,
+          ),
+        );
+      }
+    } catch (err) {
+      setDeskError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReleasingEscrowId(null);
+    }
+  };
+
+  const handleAdvanceDemoBlocks = (blocks: bigint) => {
+    if (blocks <= 0n) return;
+    setCurrentBlockNumber((prev) => prev + blocks);
   };
 
   // Rogue Maker Pull + Deterministic 50/50 Bond Slash Demo
@@ -1116,12 +1463,19 @@ export default function HomePage() {
               isSealingRfq={isSealingRfq}
               isSettling={isSettling}
               isSlashing={isSlashing}
+              releasingEscrowId={releasingEscrowId}
+              trancheEscrows={trancheEscrows}
+              currentBlockNumber={currentBlockNumber}
               lastSettledReceipt={lastSettledReceipt}
               lastSlashReceipt={lastSlashReceipt}
               vanguardPulled={vanguardPulled}
               deskError={deskError}
               onBroadcastRfq={handleBroadcastRfq}
               onExecuteAtomicDvp={handleExecuteAtomicDvp}
+              onOpenTrancheEscrow={handleOpenTrancheEscrow}
+              onReleaseTranche={handleReleaseTranche}
+              onAdvanceDemoBlocks={handleAdvanceDemoBlocks}
+              onRefreshBlock={refreshBlockAndActiveEscrows}
               onSimulateRogueAndSlash={handleSimulateRogueAndSlash}
               onRestockVanguard={handleRestockVanguard}
             />

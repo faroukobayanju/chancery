@@ -34,6 +34,7 @@ import {
   type KemRecipient,
   type KemSecretKey,
   type MakerDirectoryEntry,
+  type OnchainTrancheEscrow,
   type Quote,
   type RelayWsMessage,
   type RfqPayload,
@@ -41,6 +42,7 @@ import {
   type SealedQuoteEnvelope,
   type SerializedSealedEnvelope,
   type TokenSymbol,
+  type TrancheConfig,
   type VerifiedQuote,
 } from '@qoredark/shared';
 import {
@@ -121,6 +123,7 @@ export interface SettledTradeReceipt {
   auditBundleHash: Hex;
   txHash?: Hex;
   mode: 'onchain' | 'sandbox';
+  settlementMode?: 'instant' | 'tranche';
   winningQuote: DecryptedDeskQuote;
   settledAtMs: number;
 }
@@ -203,6 +206,157 @@ export function assertQuoteNotConsumed(
   if (consumedQuoteHashes.has(quoteHash.toLowerCase())) {
     throw new Error('Quote already settled or slashed (consumed)');
   }
+}
+
+export type ChunkBpsValidationResult =
+  | { valid: true }
+  | { valid: false; reason: string };
+
+export interface TrancheScheduleComputation {
+  protocolFee: bigint;
+  netMakerAmount: bigint;
+  makerChunks: bigint[];
+  takerChunks: bigint[];
+}
+
+/**
+ * Validates Split-Tranche basis-point weights: 2..5 positive integers summing to exactly 10_000 bps.
+ */
+export function validateChunkBps(chunkBps: readonly number[]): ChunkBpsValidationResult {
+  if (!Array.isArray(chunkBps)) {
+    return { valid: false, reason: 'chunkBps must be an array' };
+  }
+  if (
+    chunkBps.length < PROTOCOL_CONSTANTS.minTranches ||
+    chunkBps.length > PROTOCOL_CONSTANTS.maxTranches
+  ) {
+    return {
+      valid: false,
+      reason: `Tranche count must be between ${PROTOCOL_CONSTANTS.minTranches} and ${PROTOCOL_CONSTANTS.maxTranches} (got ${chunkBps.length})`,
+    };
+  }
+  let sum = 0;
+  for (let i = 0; i < chunkBps.length; i++) {
+    const bps = chunkBps[i];
+    if (!Number.isInteger(bps) || bps <= 0) {
+      return {
+        valid: false,
+        reason: `Tranche #${i + 1} weight must be a positive integer bps (got ${String(bps)})`,
+      };
+    }
+    sum += bps;
+  }
+  if (sum !== PROTOCOL_CONSTANTS.bpsDenominator) {
+    return {
+      valid: false,
+      reason: `Tranche weights must sum to ${PROTOCOL_CONSTANTS.bpsDenominator} bps (got ${sum})`,
+    };
+  }
+  return { valid: true };
+}
+
+export function validateMinBlockInterval(minBlockInterval: bigint): ChunkBpsValidationResult {
+  if (
+    minBlockInterval < PROTOCOL_CONSTANTS.minTrancheBlockInterval ||
+    minBlockInterval > PROTOCOL_CONSTANTS.maxTrancheBlockInterval
+  ) {
+    return {
+      valid: false,
+      reason: `minBlockInterval must be between ${PROTOCOL_CONSTANTS.minTrancheBlockInterval.toString()} and ${PROTOCOL_CONSTANTS.maxTrancheBlockInterval.toString()} blocks`,
+    };
+  }
+  return { valid: true };
+}
+
+/**
+ * Mirrors `QoreDarkDesk.openTrancheEscrow` chunk math with exact zero dust on the final tranche.
+ */
+export function computeTrancheSchedule(
+  makerAmount: bigint,
+  takerAmount: bigint,
+  chunkBps: readonly number[],
+  protocolFeeBps = 0,
+): TrancheScheduleComputation {
+  const check = validateChunkBps(chunkBps);
+  if (!check.valid) {
+    throw new Error(check.reason);
+  }
+  if (makerAmount <= 0n || takerAmount <= 0n) {
+    throw new Error('makerAmount and takerAmount must be positive');
+  }
+  if (!Number.isInteger(protocolFeeBps) || protocolFeeBps < 0 || protocolFeeBps > 100) {
+    throw new Error('protocolFeeBps must be an integer between 0 and 100');
+  }
+
+  const denom = BigInt(PROTOCOL_CONSTANTS.bpsDenominator);
+  const protocolFee = protocolFeeBps === 0 ? 0n : (makerAmount * BigInt(protocolFeeBps)) / denom;
+  const netMakerAmount = makerAmount - protocolFee;
+
+  const makerChunks: bigint[] = [];
+  const takerChunks: bigint[] = [];
+  let makerAllocated = 0n;
+  let takerAllocated = 0n;
+
+  for (let i = 0; i < chunkBps.length - 1; i++) {
+    const bps = BigInt(chunkBps[i]);
+    const mChunk = (netMakerAmount * bps) / denom;
+    const tChunk = (takerAmount * bps) / denom;
+    if (mChunk <= 0n || tChunk <= 0n) {
+      throw new Error(`Tranche #${i + 1} rounds to zero amount`);
+    }
+    makerChunks.push(mChunk);
+    takerChunks.push(tChunk);
+    makerAllocated += mChunk;
+    takerAllocated += tChunk;
+  }
+
+  const lastMaker = netMakerAmount - makerAllocated;
+  const lastTaker = takerAmount - takerAllocated;
+  if (lastMaker <= 0n || lastTaker <= 0n) {
+    throw new Error('Final tranche rounds to zero amount');
+  }
+  makerChunks.push(lastMaker);
+  takerChunks.push(lastTaker);
+
+  return {
+    protocolFee,
+    netMakerAmount,
+    makerChunks,
+    takerChunks,
+  };
+}
+
+/**
+ * Generates an unequal 2..5 tranche split summing to exactly 10_000 bps (multiples of 100 bps).
+ */
+export function generateRandomChunkBps(trancheCount = 3): number[] {
+  const count = Math.max(
+    PROTOCOL_CONSTANTS.minTranches,
+    Math.min(PROTOCOL_CONSTANTS.maxTranches, Math.floor(trancheCount)),
+  );
+  const minUnits = 10;
+  const weights = new Array<number>(count).fill(minUnits);
+  const remainingUnits = 100 - count * minUnits;
+
+  const randBuf = new Uint32Array(remainingUnits);
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(randBuf);
+  } else {
+    for (let i = 0; i < remainingUnits; i++) {
+      randBuf[i] = Math.floor(Math.random() * 1_000_000);
+    }
+  }
+
+  for (let i = 0; i < remainingUnits; i++) {
+    weights[randBuf[i] % count] += 1;
+  }
+
+  if (weights.every((w) => w === weights[0]) && weights[0] >= 12) {
+    weights[0] += 3;
+    weights[1] -= 3;
+  }
+
+  return weights.map((u) => u * 100);
 }
 
 export function validateDemoSettlement(
@@ -1089,6 +1243,149 @@ export async function executeSlashMakerDefault(
     treasuryShare: eventArgs?.treasuryShare ?? fallbackTotal - fallbackTaker,
     txHash,
     mode: 'onchain',
+  };
+}
+
+export async function readProtocolFeeBps(
+  publicClient: PublicClient,
+  deskAddress: Address,
+): Promise<number> {
+  const feeBps = (await publicClient.readContract({
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'protocolFeeBps',
+  })) as number | bigint;
+  return Number(feeBps ?? 0);
+}
+
+export async function readTrancheEscrow(
+  publicClient: PublicClient,
+  deskAddress: Address,
+  escrowId: Hex,
+): Promise<OnchainTrancheEscrow> {
+  const result = (await publicClient.readContract({
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'getTrancheEscrow',
+    args: [escrowId],
+  })) as {
+    maker: Address;
+    taker: Address;
+    makerToken: Address;
+    takerToken: Address;
+    takerStealthRecipient: Address;
+    makerStealthRecipient: Address;
+    makerChunks: readonly bigint[];
+    takerChunks: readonly bigint[];
+    minBlockInterval: bigint;
+    lastReleaseBlock: bigint;
+    releasedCount: number;
+  };
+
+  return {
+    maker: getAddress(result.maker),
+    taker: getAddress(result.taker),
+    makerToken: getAddress(result.makerToken),
+    takerToken: getAddress(result.takerToken),
+    takerStealthRecipient: getAddress(result.takerStealthRecipient),
+    makerStealthRecipient: getAddress(result.makerStealthRecipient),
+    makerChunks: [...result.makerChunks],
+    takerChunks: [...result.takerChunks],
+    minBlockInterval: BigInt(result.minBlockInterval),
+    lastReleaseBlock: BigInt(result.lastReleaseBlock),
+    releasedCount: Number(result.releasedCount),
+  };
+}
+
+export async function executeOpenTrancheEscrow(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  verifiedQuote: VerifiedQuote,
+  auditBundleHash: Hex,
+  config: TrancheConfig,
+): Promise<{ txHash: Hex; escrowId: Hex; blockNumber: bigint }> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+
+  const bpsCheck = validateChunkBps(config.chunkBps);
+  if (!bpsCheck.valid) throw new Error(bpsCheck.reason);
+  const intervalCheck = validateMinBlockInterval(config.minBlockInterval);
+  if (!intervalCheck.valid) throw new Error(intervalCheck.reason);
+
+  const desk = getAddress(deskAddress);
+  const takerStealth = getAddress(config.takerStealthRecipient);
+  const makerStealth = getAddress(config.makerStealthRecipient);
+  if (
+    takerStealth === '0x0000000000000000000000000000000000000000' ||
+    makerStealth === '0x0000000000000000000000000000000000000000'
+  ) {
+    throw new Error('Stealth recipient addresses must be non-zero');
+  }
+
+  const txHash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: desk,
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'openTrancheEscrow',
+    args: [
+      verifiedQuote.quote,
+      verifiedQuote.makerSignatureHex,
+      verifiedQuote.makerPublicKeyHex,
+      auditBundleHash,
+      takerStealth,
+      makerStealth,
+      [...config.chunkBps],
+      config.minBlockInterval,
+    ],
+  });
+
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  const logs = parseEventLogs({
+    abi: QORE_DARK_DESK_ABI,
+    logs: receipt.logs,
+    eventName: 'TrancheEscrowOpened',
+  });
+
+  const escrowId =
+    logs[0]?.args.escrowId ??
+    computeTradeId(verifiedQuote.quoteHash, auditBundleHash, receipt.blockNumber);
+
+  return { txHash, escrowId, blockNumber: receipt.blockNumber };
+}
+
+export async function executeReleaseTranche(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  escrowId: Hex,
+): Promise<{ txHash: Hex; blockNumber: bigint; releasedCount: number; totalTranches: number }> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const desk = getAddress(deskAddress);
+
+  const txHash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: desk,
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'releaseTranche',
+    args: [escrowId],
+  });
+
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  const logs = parseEventLogs({
+    abi: QORE_DARK_DESK_ABI,
+    logs: receipt.logs,
+    eventName: 'TrancheReleased',
+  });
+
+  return {
+    txHash,
+    blockNumber: receipt.blockNumber,
+    releasedCount: Number(logs[0]?.args.releasedCount ?? 0),
+    totalTranches: Number(logs[0]?.args.totalTranches ?? 0),
   };
 }
 

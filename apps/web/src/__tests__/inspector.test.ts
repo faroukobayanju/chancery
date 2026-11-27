@@ -24,13 +24,17 @@ import {
   assertQuoteNotConsumed,
   attemptRivalDecryption,
   buildDemoSeededVaultBalances,
+  computeTrancheSchedule,
   flipCiphertextByte,
+  generateRandomChunkBps,
   getSandboxMakerDirectory,
   inspectAuditBundle,
   runLocalPqcRfqRound,
   sortQuotesByBestPrice,
+  validateChunkBps,
   validateDeliveredQuote,
   validateDemoSettlement,
+  validateMinBlockInterval,
 } from '../lib/deskClient';
 
 function makeStubVerifiedQuote(overrides: {
@@ -552,5 +556,55 @@ describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
     expect(() =>
       validateDemoSettlement(fundedQuote, quoteHash, balances, consumed),
     ).toThrow(/already settled or slashed/i);
+  });
+
+  it('validateChunkBps & computeTrancheSchedule enforce 2..5 tranches summing to 10_000 bps with zero dust', () => {
+    expect(validateChunkBps([3500, 4000, 2500]).valid).toBe(true);
+    expect(validateChunkBps([5000, 5000]).valid).toBe(true);
+    expect(validateChunkBps([2000, 2000, 2000, 2000, 2000]).valid).toBe(true);
+
+    // Out-of-bounds tranche counts (< 2 or > 5)
+    expect(validateChunkBps([10_000]).valid).toBe(false);
+    expect(validateChunkBps([]).valid).toBe(false);
+    expect(validateChunkBps([2000, 2000, 2000, 2000, 1000, 1000]).valid).toBe(false);
+
+    // Invalid sums & non-positive / fractional bps
+    expect(validateChunkBps([3500, 4000, 2000]).valid).toBe(false);
+    expect(validateChunkBps([6000, 4001]).valid).toBe(false);
+    expect(validateChunkBps([5000, 0, 5000]).valid).toBe(false);
+    expect(validateChunkBps([5000.5, 4999.5]).valid).toBe(false);
+
+    // Odd non-divisible totals must sum back with EXACT zero dust
+    const makerTotal = 50_000_000_003n;
+    const takerTotal = 10_000_000_000_000_000_007n;
+    const schedule = computeTrancheSchedule(makerTotal, takerTotal, [3500, 4000, 2500], 0);
+    expect(schedule.protocolFee).toBe(0n);
+    expect(schedule.netMakerAmount).toBe(makerTotal);
+    expect(schedule.makerChunks).toHaveLength(3);
+    expect(schedule.takerChunks).toHaveLength(3);
+    expect(schedule.makerChunks.reduce((acc, v) => acc + v, 0n)).toBe(makerTotal);
+    expect(schedule.takerChunks.reduce((acc, v) => acc + v, 0n)).toBe(takerTotal);
+
+    // With 25 bps protocol fee, fee is deducted upfront and remaining makerChunks sum cleanly
+    const feeSchedule = computeTrancheSchedule(10_001_000_000n, 5_000_000_000_000_000_000n, [3500, 4000, 2500], 25);
+    expect(feeSchedule.protocolFee).toBe((10_001_000_000n * 25n) / 10_000n);
+    expect(feeSchedule.netMakerAmount).toBe(10_001_000_000n - feeSchedule.protocolFee);
+    expect(feeSchedule.makerChunks.reduce((acc, v) => acc + v, 0n)).toBe(feeSchedule.netMakerAmount);
+    expect(feeSchedule.takerChunks.reduce((acc, v) => acc + v, 0n)).toBe(5_000_000_000_000_000_000n);
+
+    // Invalid config throws cleanly
+    expect(() => computeTrancheSchedule(makerTotal, takerTotal, [3500, 3500])).toThrow();
+    expect(() => computeTrancheSchedule(1n, takerTotal, [5000, 5000])).toThrow(/zero/i);
+
+    // Random split generator & interval bounds
+    for (const count of [2, 3, 4, 5]) {
+      const generated = generateRandomChunkBps(count);
+      expect(generated).toHaveLength(count);
+      expect(validateChunkBps(generated).valid).toBe(true);
+    }
+    expect(validateMinBlockInterval(0n).valid).toBe(false);
+    expect(validateMinBlockInterval(1n).valid).toBe(true);
+    expect(validateMinBlockInterval(1000n).valid).toBe(true);
+    expect(validateMinBlockInterval(1001n).valid).toBe(false);
   });
 });

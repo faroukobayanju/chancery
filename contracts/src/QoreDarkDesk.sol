@@ -47,12 +47,29 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         uint64 unlockTime;
     }
 
+    struct TrancheEscrow {
+        address maker;
+        address taker;
+        address makerToken;
+        address takerToken;
+        address takerStealthRecipient;
+        address makerStealthRecipient;
+        uint256[] makerChunks;
+        uint256[] takerChunks;
+        uint64 minBlockInterval;
+        uint64 lastReleaseBlock;
+        uint8 releasedCount;
+    }
+
     address public constant NATIVE_TOKEN = address(0);
     uint64 public constant MAX_QUOTE_TTL = 300;
     uint64 public constant BOND_WITHDRAW_COOLDOWN = 360;
     uint16 public constant MAX_FEE_BPS = 100;
     uint16 public constant SLASH_BPS = 500;
     uint16 public constant SLASH_TAKER_SHARE_BPS = 5000;
+    uint8 public constant MIN_TRANCHES = 2;
+    uint8 public constant MAX_TRANCHES = 5;
+    uint64 public constant MAX_TRANCHE_BLOCK_INTERVAL = 1000;
     uint256 private constant BPS_DENOMINATOR = 10_000;
 
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
@@ -79,6 +96,8 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     mapping(address maker => mapping(address bondToken => uint256 bondAmount)) public makerBonds;
     mapping(address maker => mapping(address bondToken => BondWithdrawalRequest request)) public bondWithdrawals;
     mapping(address taker => TakerStats stats) public takerStats;
+    mapping(address maker => mapping(address stealthRecipient => bool authorized)) public makerStealthRecipients;
+    mapping(bytes32 escrowId => TrancheEscrow escrow) public trancheEscrows;
 
     event Deposited(address indexed user, address indexed token, uint256 amount);
     event Withdrawn(address indexed user, address indexed recipient, address indexed token, uint256 amount);
@@ -107,6 +126,25 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         uint256 takerCompensation,
         uint256 treasuryShare
     );
+    event MakerStealthRecipientUpdated(address indexed maker, address indexed stealthRecipient, bool authorized);
+    event TrancheEscrowOpened(
+        bytes32 indexed escrowId,
+        bytes32 indexed rfqId,
+        uint256 indexed roomId,
+        address maker,
+        address taker,
+        uint8 chunkCount,
+        uint64 minBlockInterval,
+        bytes32 auditBundleHash
+    );
+    event TrancheReleased(
+        bytes32 indexed escrowId,
+        uint8 indexed trancheIndex,
+        uint8 releasedCount,
+        uint8 totalTranches,
+        address indexed caller
+    );
+    event TrancheFallbackCredited(bytes32 indexed escrowId, address indexed recipient, uint256 amount);
 
     error InvalidPrecompileAddress();
     error FeeTooHigh();
@@ -138,6 +176,11 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
     error KeyRotationCooldownActive();
     error MakerNotInDefault();
     error NoSlashableBond();
+    error UnauthorizedMakerStealthRecipient();
+    error InvalidTrancheConfig();
+    error EscrowNotFound();
+    error EscrowAlreadyCompleted();
+    error IntervalNotElapsed();
 
     constructor(uint16 initialFeeBps, address initialFeeRecipient, address pqcVerifyAddr_, address pqcKeyStatusAddr_)
         Ownable(msg.sender)
@@ -323,48 +366,103 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         );
     }
 
+    /// @notice Authorizes or revokes a stealth recipient address to receive Maker proceeds in `openTrancheEscrow`.
+    function setMakerStealthRecipient(address stealthRecipient, bool authorized) external {
+        if (stealthRecipient == address(0)) revert InvalidRecipient();
+        makerStealthRecipients[msg.sender][stealthRecipient] = authorized;
+        emit MakerStealthRecipientUpdated(msg.sender, stealthRecipient, authorized);
+    }
+
     /// @notice Atomically settles a Maker-signed quote inside internal vault balances and anchors the Auditor bundle hash.
     function fillQuote(Quote calldata q, bytes calldata makerSig, bytes calldata makerPubKey, bytes32 auditBundleHash)
         external
         nonReentrant
         returns (bytes32 tradeId)
     {
-        _validateQuoteEnvelope(q);
-        if (auditBundleHash == bytes32(0)) revert InvalidAuditHash();
-        if (q.inventoryGroupId != 0 && groupConsumed[q.maker][q.inventoryGroupId]) {
-            revert GroupAlreadyConsumed();
-        }
-        _validateRoomAndEligibility(q.roomId, q.roomEpoch, q.maker, q.taker);
+        uint256 takerReceives;
+        (tradeId, takerReceives) = _consumeQuoteAndLockFee(q, makerSig, makerPubKey, auditBundleHash);
 
-        bytes32 qHash = quoteHash(q);
-        _verifyBoundMlDsa87(q.maker, qHash, makerSig, makerPubKey);
-
-        if (balances[q.maker][q.makerToken] < q.makerAmount) revert InsufficientMakerBalance();
-        if (balances[q.taker][q.takerToken] < q.takerAmount) revert InsufficientTakerBalance();
-
-        usedNonces[q.maker][q.nonce] = true;
-        if (q.inventoryGroupId != 0) {
-            groupConsumed[q.maker][q.inventoryGroupId] = true;
-        }
-
-        uint256 fee = protocolFeeBps == 0 ? 0 : _mulBps(q.makerAmount, protocolFeeBps);
-        uint256 takerReceives = q.makerAmount - fee;
-
-        balances[q.maker][q.makerToken] -= q.makerAmount;
         balances[q.taker][q.makerToken] += takerReceives;
-        if (fee > 0) {
-            balances[feeRecipient][q.makerToken] += fee;
-        }
-        balances[q.taker][q.takerToken] -= q.takerAmount;
         balances[q.maker][q.takerToken] += q.takerAmount;
 
-        takerStats[q.taker].settledFills += 1;
-        takerStats[q.taker].settledNotional += q.takerAmount;
-
-        tradeId = keccak256(abi.encode(qHash, auditBundleHash, block.number));
-        anchoredAudits[tradeId] = auditBundleHash;
-
         emit QuoteFilled(tradeId, q.rfqId, q.roomId, q.maker, q.taker, auditBundleHash);
+    }
+
+    /// @notice Locks both counterparties' vault liquidity upfront for unequal time-spaced stealth tranche delivery.
+    function openTrancheEscrow(
+        Quote calldata q,
+        bytes calldata makerSig,
+        bytes calldata makerPubKey,
+        bytes32 auditBundleHash,
+        address takerStealthRecipient,
+        address makerStealthRecipient,
+        uint16[] calldata chunkBps,
+        uint64 minBlockInterval
+    ) external nonReentrant returns (bytes32 escrowId) {
+        _validateQuoteEnvelope(q);
+        if (auditBundleHash == bytes32(0)) revert InvalidAuditHash();
+        if (takerStealthRecipient == address(0) || makerStealthRecipient == address(0)) revert InvalidRecipient();
+        if (makerStealthRecipient != q.maker && !makerStealthRecipients[q.maker][makerStealthRecipient]) {
+            revert UnauthorizedMakerStealthRecipient();
+        }
+        _validateTrancheParams(chunkBps, minBlockInterval);
+
+        uint256 netMakerAmount;
+        (escrowId, netMakerAmount) = _consumeQuoteAndLockFee(q, makerSig, makerPubKey, auditBundleHash);
+
+        (uint256[] memory makerChunks, uint256[] memory takerChunks) =
+            _buildTrancheChunks(netMakerAmount, q.takerAmount, chunkBps);
+
+        TrancheEscrow storage e = trancheEscrows[escrowId];
+        e.maker = q.maker;
+        e.taker = q.taker;
+        e.makerToken = q.makerToken;
+        e.takerToken = q.takerToken;
+        e.takerStealthRecipient = takerStealthRecipient;
+        e.makerStealthRecipient = makerStealthRecipient;
+        e.makerChunks = makerChunks;
+        e.takerChunks = takerChunks;
+        e.minBlockInterval = minBlockInterval;
+        e.lastReleaseBlock = uint64(block.number);
+        e.releasedCount = 0;
+
+        emit TrancheEscrowOpened(
+            escrowId, q.rfqId, q.roomId, q.maker, q.taker, uint8(chunkBps.length), minBlockInterval, auditBundleHash
+        );
+    }
+
+    /// @notice Permissionlessly cranks the next scheduled tranche payout once `minBlockInterval` blocks have elapsed.
+    function releaseTranche(bytes32 escrowId) external nonReentrant {
+        TrancheEscrow storage e = trancheEscrows[escrowId];
+        if (e.maker == address(0)) revert EscrowNotFound();
+
+        uint8 totalTranches = uint8(e.makerChunks.length);
+        uint8 idx = e.releasedCount;
+        if (idx >= totalTranches) revert EscrowAlreadyCompleted();
+        if (block.number < uint256(e.lastReleaseBlock) + uint256(e.minBlockInterval)) {
+            revert IntervalNotElapsed();
+        }
+
+        uint8 newReleasedCount = idx + 1;
+        e.releasedCount = newReleasedCount;
+        e.lastReleaseBlock = uint64(block.number);
+
+        uint256 makerOut = e.makerChunks[idx];
+        uint256 takerOut = e.takerChunks[idx];
+        address makerToken = e.makerToken;
+        address takerToken = e.takerToken;
+        address takerStealth = e.takerStealthRecipient;
+        address makerStealth = e.makerStealthRecipient;
+
+        emit TrancheReleased(escrowId, idx, newReleasedCount, totalTranches, msg.sender);
+
+        _transferTrancheOut(escrowId, makerToken, takerStealth, makerOut);
+        _transferTrancheOut(escrowId, takerToken, makerStealth, takerOut);
+    }
+
+    /// @notice Returns the full `TrancheEscrow` struct including dynamic `makerChunks` and `takerChunks` arrays.
+    function getTrancheEscrow(bytes32 escrowId) external view returns (TrancheEscrow memory) {
+        return trancheEscrows[escrowId];
     }
 
     /// @notice Slashes a Maker's bond when they pull vault liquidity before quote expiry without filling any
@@ -437,6 +535,99 @@ contract QoreDarkDesk is Ownable, ReentrancyGuard {
         } else {
             IERC20(token).safeTransfer(recipient, amount);
         }
+    }
+
+    function _transferTrancheOut(bytes32 escrowId, address token, address recipient, uint256 amount) internal {
+        if (token == NATIVE_TOKEN) {
+            (bool ok,) = payable(recipient).call{value: amount, gas: 30_000}("");
+            if (!ok) {
+                balances[recipient][NATIVE_TOKEN] += amount;
+                emit TrancheFallbackCredited(escrowId, recipient, amount);
+            }
+        } else {
+            IERC20(token).safeTransfer(recipient, amount);
+        }
+    }
+
+    function _validateTrancheParams(uint16[] calldata chunkBps, uint64 minBlockInterval) internal pure {
+        uint256 count = chunkBps.length;
+        if (count < MIN_TRANCHES || count > MAX_TRANCHES) revert InvalidTrancheConfig();
+        if (minBlockInterval < 1 || minBlockInterval > MAX_TRANCHE_BLOCK_INTERVAL) revert InvalidTrancheConfig();
+
+        uint256 bpsSum = 0;
+        for (uint256 i = 0; i < count; ++i) {
+            if (chunkBps[i] == 0) revert InvalidTrancheConfig();
+            bpsSum += chunkBps[i];
+        }
+        if (bpsSum != BPS_DENOMINATOR) revert InvalidTrancheConfig();
+    }
+
+    function _buildTrancheChunks(uint256 netMakerAmount, uint256 takerAmount, uint16[] calldata chunkBps)
+        internal
+        pure
+        returns (uint256[] memory makerChunks, uint256[] memory takerChunks)
+    {
+        uint256 count = chunkBps.length;
+        makerChunks = new uint256[](count);
+        takerChunks = new uint256[](count);
+
+        uint256 makerAllocated = 0;
+        uint256 takerAllocated = 0;
+        for (uint256 i = 0; i < count - 1; ++i) {
+            uint256 mChunk = _mulBps(netMakerAmount, chunkBps[i]);
+            uint256 tChunk = _mulBps(takerAmount, chunkBps[i]);
+            if (mChunk == 0 || tChunk == 0) revert ZeroAmount();
+            makerChunks[i] = mChunk;
+            takerChunks[i] = tChunk;
+            makerAllocated += mChunk;
+            takerAllocated += tChunk;
+        }
+
+        uint256 lastMaker = netMakerAmount - makerAllocated;
+        uint256 lastTaker = takerAmount - takerAllocated;
+        if (lastMaker == 0 || lastTaker == 0) revert ZeroAmount();
+        makerChunks[count - 1] = lastMaker;
+        takerChunks[count - 1] = lastTaker;
+    }
+
+    function _consumeQuoteAndLockFee(
+        Quote calldata q,
+        bytes calldata makerSig,
+        bytes calldata makerPubKey,
+        bytes32 auditBundleHash
+    ) internal returns (bytes32 settlementId, uint256 netMakerAmount) {
+        _validateQuoteEnvelope(q);
+        if (auditBundleHash == bytes32(0)) revert InvalidAuditHash();
+        if (q.inventoryGroupId != 0 && groupConsumed[q.maker][q.inventoryGroupId]) {
+            revert GroupAlreadyConsumed();
+        }
+        _validateRoomAndEligibility(q.roomId, q.roomEpoch, q.maker, q.taker);
+
+        bytes32 qHash = quoteHash(q);
+        _verifyBoundMlDsa87(q.maker, qHash, makerSig, makerPubKey);
+
+        if (balances[q.maker][q.makerToken] < q.makerAmount) revert InsufficientMakerBalance();
+        if (balances[q.taker][q.takerToken] < q.takerAmount) revert InsufficientTakerBalance();
+
+        usedNonces[q.maker][q.nonce] = true;
+        if (q.inventoryGroupId != 0) {
+            groupConsumed[q.maker][q.inventoryGroupId] = true;
+        }
+
+        uint256 fee = protocolFeeBps == 0 ? 0 : _mulBps(q.makerAmount, protocolFeeBps);
+        netMakerAmount = q.makerAmount - fee;
+
+        balances[q.maker][q.makerToken] -= q.makerAmount;
+        if (fee > 0) {
+            balances[feeRecipient][q.makerToken] += fee;
+        }
+        balances[q.taker][q.takerToken] -= q.takerAmount;
+
+        takerStats[q.taker].settledFills += 1;
+        takerStats[q.taker].settledNotional += q.takerAmount;
+
+        settlementId = keccak256(abi.encode(qHash, auditBundleHash, block.number));
+        anchoredAudits[settlementId] = auditBundleHash;
     }
 
     function _validateQuoteEnvelope(Quote calldata q) internal view {
