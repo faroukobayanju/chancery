@@ -1,0 +1,379 @@
+import { describe, expect, it } from 'vitest';
+import { type Address, type Hex, keccak256, hexToBytes } from 'viem';
+import {
+  CHAIN_CONFIG,
+  TOKENS,
+  buildAndSealAuditBundle,
+  computeKemKeyHash,
+  signAndSealQuote,
+  unsealAndVerifyQuote,
+  type AuditBundlePayload,
+  type Quote,
+  type RfqPayload,
+  type VerifiedQuote,
+} from '@qoredark/shared';
+import {
+  DEFAULT_AUDITOR_SEED_LABEL,
+  DEFAULT_DESK_ADDRESS,
+  deriveDeterministicIdentity,
+  getDefaultAuditorIdentity,
+  getDemoTakerIdentity,
+} from '../lib/qorechain';
+import {
+  attemptRivalDecryption,
+  flipCiphertextByte,
+  inspectAuditBundle,
+  runLocalPqcRfqRound,
+  sortQuotesByBestPrice,
+} from '../lib/deskClient';
+
+function makeStubVerifiedQuote(overrides: {
+  maker: Address;
+  makerAmount: bigint;
+  takerAmount: bigint;
+  makerToken?: Address;
+  takerToken?: Address;
+  deadline?: bigint;
+  nonce?: bigint;
+  inventoryGroupId?: bigint;
+}): VerifiedQuote {
+  const quote: Quote = {
+    rfqId: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    roomId: 1n,
+    roomEpoch: 1n,
+    maker: overrides.maker,
+    taker: '0x2222222222222222222222222222222222222222',
+    makerToken: overrides.makerToken ?? TOKENS.fUSD.address,
+    makerAmount: overrides.makerAmount,
+    takerToken: overrides.takerToken ?? TOKENS.fETH.address,
+    takerAmount: overrides.takerAmount,
+    deadline: overrides.deadline ?? 1_800_000_300n,
+    nonce: overrides.nonce ?? 1n,
+    inventoryGroupId: overrides.inventoryGroupId ?? 101n,
+  };
+  const fakeHash = keccak256(
+    new TextEncoder().encode(`${quote.maker}:${quote.makerAmount}:${quote.takerAmount}:${quote.nonce}`),
+  );
+  return {
+    quote,
+    quoteHash: fakeHash,
+    makerSignature: new Uint8Array(4627),
+    makerSignatureHex: `0x${'00'.repeat(4627)}` as Hex,
+    makerPublicKey: new Uint8Array(2592),
+    makerPublicKeyHex: `0x${'00'.repeat(2592)}` as Hex,
+    makerPqcKeyHash: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+  };
+}
+
+describe('QoreDark Layer 1 Inspector & Desk Client Logic', () => {
+  it('sortQuotesByBestPrice ranks highest makerAmount / takerAmount first across multi-decimal pairs and handles ties cleanly', () => {
+    const makerA: Address = '0x1111111111111111111111111111111111111111';
+    const makerB: Address = '0x3333333333333333333333333333333333333333';
+    const makerC: Address = '0x4444444444444444444444444444444444444444';
+    const makerD: Address = '0x5555555555555555555555555555555555555555';
+
+    // Pair: fETH (18 decimals) -> fUSD (6 decimals)
+    // Ratio = makerAmount / takerAmount (more fUSD per 1 fETH is better for Taker)
+    const lowQuote = makeStubVerifiedQuote({
+      maker: makerB,
+      takerAmount: 10n * 10n ** 18n, // 10 fETH
+      makerAmount: 31_900n * 10n ** 6n, // 3,190 fUSD/fETH
+      nonce: 1n,
+    });
+    const bestQuote = makeStubVerifiedQuote({
+      maker: makerA,
+      takerAmount: 5n * 10n ** 18n, // 5 fETH
+      makerAmount: 16_125n * 10n ** 6n, // 3,225 fUSD/fETH (highest ratio despite smaller raw makerAmount)
+      nonce: 2n,
+    });
+    const tiedFirst = makeStubVerifiedQuote({
+      maker: makerC,
+      takerAmount: 10n * 10n ** 18n, // 10 fETH
+      makerAmount: 32_000n * 10n ** 6n, // 3,200 fUSD/fETH
+      nonce: 3n,
+    });
+    const tiedSecond = makeStubVerifiedQuote({
+      maker: makerD,
+      takerAmount: 20n * 10n ** 18n, // 20 fETH
+      makerAmount: 64_000n * 10n ** 6n, // exact tie: 3,200 fUSD/fETH
+      nonce: 4n,
+    });
+
+    const input = [lowQuote, tiedFirst, bestQuote, tiedSecond];
+    const sorted = sortQuotesByBestPrice(input);
+
+    // Non-mutating
+    expect(input[0].quote.maker).toBe(makerB);
+
+    // Ranked highest ratio first, exact ties preserve input order cleanly
+    expect(sorted.map((q) => q.quote.maker)).toEqual([makerA, makerC, makerD, makerB]);
+
+    // Also verify 8-decimal fBTC -> 6-decimal fUSD precision with 1 satoshi difference
+    const btcBase = makeStubVerifiedQuote({
+      maker: makerB,
+      takerToken: TOKENS.fBTC.address,
+      takerAmount: 1n * 10n ** 8n, // 1.00000000 fBTC
+      makerAmount: 95_000_000_000n, // 95,000.000000 fUSD
+    });
+    const btcTinyBetter = makeStubVerifiedQuote({
+      maker: makerA,
+      takerToken: TOKENS.fBTC.address,
+      takerAmount: 1n * 10n ** 8n,
+      makerAmount: 95_000_000_001n, // +0.000001 fUSD
+    });
+    expect(sortQuotesByBestPrice([btcBase, btcTinyBetter]).map((q) => q.quote.maker)).toEqual([
+      makerA,
+      makerB,
+    ]);
+  });
+
+  it('attemptRivalDecryption returns { decrypted: false, error } when a rival Maker tries to unseal another Maker quote', async () => {
+    const taker = getDemoTakerIdentity();
+    const makerA = deriveDeterministicIdentity('qoredark:maker:atlas-tight-desk-v1');
+    const rivalMakerB = deriveDeterministicIdentity('qoredark:maker:bastion-block-desk-v1');
+    const auditor = getDefaultAuditorIdentity();
+
+    expect(DEFAULT_AUDITOR_SEED_LABEL).toBe('qoredark:default-auditor-ml-kem-1024-v1');
+    expect(auditor.kemKeyHash).toBe(
+      '0xb68f990d406195d2dd4588616c78df2e61c273d1b786c06031b42aa52bf9cca3',
+    );
+
+    const quote: Quote = {
+      rfqId: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+      roomId: 1n,
+      roomEpoch: 1n,
+      maker: makerA.address,
+      taker: taker.address,
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 31_961_600_000n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      deadline: BigInt(Math.floor(Date.now() / 1000) + 120),
+      nonce: 77n,
+      inventoryGroupId: 500n,
+    };
+
+    const quoteEnvelope = await signAndSealQuote(
+      quote,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      makerA.pqcKeys.secretKey,
+      makerA.pqcKeys.publicKey,
+      taker.kemRecipient,
+      auditor.kemRecipient,
+    );
+
+    // Intended Taker decrypts & verifies ML-DSA-87 cleanly
+    const takerResult = await attemptRivalDecryption(
+      quoteEnvelope,
+      taker.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+    expect(takerResult.decrypted).toBe(true);
+    if (takerResult.decrypted) {
+      expect(takerResult.verifiedQuote.quote.makerAmount).toBe(quote.makerAmount);
+    }
+
+    // Rival Maker B MUST fail QoreSeal ML-KEM-1024 decryption cleanly with structured error
+    const rivalResult = await attemptRivalDecryption(
+      quoteEnvelope,
+      rivalMakerB.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+    expect(rivalResult.decrypted).toBe(false);
+    if (!rivalResult.decrypted) {
+      expect(rivalResult.error.length).toBeGreaterThan(0);
+      expect(rivalResult.errorName.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('inspectAuditBundle & flipCiphertextByte verify valid bundles and fire AuditHashMismatchError on 1-byte tamper', async () => {
+    const taker = getDemoTakerIdentity();
+    const makerA = deriveDeterministicIdentity('qoredark:maker:atlas-tight-desk-v1');
+    const makerB = deriveDeterministicIdentity('qoredark:maker:bastion-block-desk-v1');
+    const auditor = getDefaultAuditorIdentity();
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+
+    const rfq: RfqPayload = {
+      rfqId: '0xabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd',
+      roomId: 1n,
+      roomEpoch: 1n,
+      taker: taker.address,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: 10n * 10n ** 18n,
+      makerToken: TOKENS.fUSD.address,
+      deadline: nowSec + 180n,
+      takerKemRecipient: taker.kemRecipient,
+      createdAt: Number(nowSec),
+    };
+
+    const quoteA: Quote = {
+      rfqId: rfq.rfqId,
+      roomId: 1n,
+      roomEpoch: 1n,
+      maker: makerA.address,
+      taker: taker.address,
+      makerToken: TOKENS.fUSD.address,
+      makerAmount: 31_961_600_000n,
+      takerToken: TOKENS.fETH.address,
+      takerAmount: rfq.takerAmount,
+      deadline: nowSec + 120n,
+      nonce: 10n,
+      inventoryGroupId: 201n,
+    };
+    const quoteB: Quote = {
+      ...quoteA,
+      maker: makerB.address,
+      makerAmount: 31_929_600_000n,
+      nonce: 11n,
+      inventoryGroupId: 202n,
+    };
+
+    const envA = await signAndSealQuote(
+      quoteA,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      makerA.pqcKeys.secretKey,
+      makerA.pqcKeys.publicKey,
+      taker.kemRecipient,
+      auditor.kemRecipient,
+    );
+    const envB = await signAndSealQuote(
+      quoteB,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      makerB.pqcKeys.secretKey,
+      makerB.pqcKeys.publicKey,
+      taker.kemRecipient,
+      auditor.kemRecipient,
+    );
+
+    const verA = await unsealAndVerifyQuote(envA, taker.kemKeys, CHAIN_CONFIG.evmChainId, DEFAULT_DESK_ADDRESS, 1n);
+    const verB = await unsealAndVerifyQuote(envB, taker.kemKeys, CHAIN_CONFIG.evmChainId, DEFAULT_DESK_ADDRESS, 1n);
+
+    const bundlePayload: AuditBundlePayload = {
+      version: 1,
+      rfq,
+      winningQuoteHash: verA.quoteHash,
+      allQuotes: [
+        {
+          quote: verA.quote,
+          quoteHash: verA.quoteHash,
+          makerSignatureHex: verA.makerSignatureHex,
+          makerPublicKeyHex: verA.makerPublicKeyHex,
+          selected: true,
+        },
+        {
+          quote: verB.quote,
+          quoteHash: verB.quoteHash,
+          makerSignatureHex: verB.makerSignatureHex,
+          makerPublicKeyHex: verB.makerPublicKeyHex,
+          selected: false,
+        },
+      ],
+      settlementMode: 'instant',
+      createdAt: Number(nowSec),
+    };
+
+    const { envelope, bundleHash } = await buildAndSealAuditBundle(bundlePayload, auditor.kemRecipient);
+
+    // Valid bundle passes hash match and decrypts locally with Auditor ML-KEM-1024 key
+    const validInspection = await inspectAuditBundle(envelope, bundleHash, auditor.kemKeys);
+    expect(validInspection.hashMatched).toBe(true);
+    if (validInspection.hashMatched) {
+      expect(validInspection.bundle.winningQuoteHash).toBe(verA.quoteHash);
+      expect(validInspection.bundle.allQuotes).toHaveLength(2);
+      expect(validInspection.computedHash.toLowerCase()).toBe(bundleHash.toLowerCase());
+    }
+
+    // Flip 1 ciphertext byte -> AuditHashMismatchError fires BEFORE decryption
+    const tamperedCiphertext = flipCiphertextByte(envelope.ciphertextHex, 4);
+    expect(tamperedCiphertext).not.toBe(envelope.ciphertextHex);
+    expect(keccak256(hexToBytes(tamperedCiphertext))).not.toBe(bundleHash);
+
+    const tamperedInspection = await inspectAuditBundle(
+      { ...envelope, ciphertextHex: tamperedCiphertext },
+      bundleHash,
+      auditor.kemKeys,
+    );
+    expect(tamperedInspection.hashMatched).toBe(false);
+    if (!tamperedInspection.hashMatched) {
+      expect(tamperedInspection.errorName).toBe('AuditHashMismatchError');
+      expect(tamperedInspection.error).toContain('AuditHashMismatch');
+    }
+  });
+
+  it('executes full end-to-end local PQC RFQ -> 3 Maker blind quotes -> Taker settle -> Auditor verify flow', async () => {
+    const taker = getDemoTakerIdentity();
+    const auditor = getDefaultAuditorIdentity();
+
+    const round = await runLocalPqcRfqRound({
+      takerKemKeys: taker.kemKeys,
+      takerAddress: taker.address,
+      takerTokenSymbol: 'fETH',
+      makerTokenSymbol: 'fUSD',
+      takerAmountFormatted: '10',
+      roomId: 1n,
+      roomEpoch: 1n,
+      deskAddress: DEFAULT_DESK_ADDRESS,
+      chainId: CHAIN_CONFIG.evmChainId,
+      auditorKemRecipient: auditor.kemRecipient,
+    });
+
+    // 1. Multi-recipient RFQ envelope includes all 3 makers + auditor
+    expect(round.rfqEnvelope.kind).toBe('rfq');
+    expect(round.rfqEnvelope.recipientKeyHashes).toContain(computeKemKeyHash(auditor.kemRecipient));
+
+    // 2. All 3 autonomous sandbox makers responded with ML-DSA-87 signed + ML-KEM-1024 sealed blind quotes
+    expect(round.quotes).toHaveLength(3);
+    expect(round.rankedQuotes).toHaveLength(3);
+    expect(round.rankedQuotes[0].deskName).toBe('Atlas Tight Desk'); // 12 bps beats 18 bps and 22 bps
+    expect(round.rankedQuotes[0].verified.quote.makerAmount).toBeGreaterThan(
+      round.rankedQuotes[1].verified.quote.makerAmount,
+    );
+
+    // 3. Wiretap captured opaque envelopes (1 RFQ + 3 Quotes) without plaintext leak
+    expect(round.wiretapEvents).toHaveLength(4);
+    for (const evt of round.wiretapEvents) {
+      expect(evt.envelope.ciphertextHex.startsWith('0x')).toBe(true);
+    }
+
+    // 4. Rival Maker (Bastion) cryptographically fails to unseal Atlas's winning quote
+    const bastionIdentity = deriveDeterministicIdentity('qoredark:maker:bastion-block-desk-v1');
+    const rivalAttempt = await attemptRivalDecryption(
+      round.rankedQuotes[0].envelope,
+      bastionIdentity.kemKeys,
+      CHAIN_CONFIG.evmChainId,
+      DEFAULT_DESK_ADDRESS,
+      1n,
+    );
+    expect(rivalAttempt.decrypted).toBe(false);
+
+    // 5. Auditor seals & verifies Best-Execution bundle with tradeId and tamper resistance
+    expect(round.auditInspection.hashMatched).toBe(true);
+    if (round.auditInspection.hashMatched) {
+      expect(round.auditInspection.bundle.allQuotes).toHaveLength(3);
+      expect(round.auditInspection.bundle.allQuotes.filter((q) => q.selected)).toHaveLength(1);
+      expect(round.auditInspection.bundle.winningQuoteHash).toBe(
+        round.rankedQuotes[0].verified.quoteHash,
+      );
+    }
+
+    const tampered = await inspectAuditBundle(
+      {
+        ...round.auditEnvelope,
+        ciphertextHex: flipCiphertextByte(round.auditEnvelope.ciphertextHex, 2),
+      },
+      round.auditBundleHash,
+      auditor.kemKeys,
+    );
+    expect(tampered.hashMatched).toBe(false);
+    if (!tampered.hashMatched) {
+      expect(tampered.errorName).toBe('AuditHashMismatchError');
+    }
+  });
+});

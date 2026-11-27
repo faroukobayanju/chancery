@@ -11,3 +11,4 @@ contracts/cache/
 contracts/broadcast/
 .DS_Store
 *.log
+*.tsbuildinfo

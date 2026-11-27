@@ -1,0 +1,1045 @@
+import {
+  formatUnits,
+  getAddress,
+  hexToBytes,
+  keccak256,
+  parseEventLogs,
+  parseUnits,
+  toHex,
+  type Address,
+  type Hex,
+  type PublicClient,
+  type WalletClient,
+} from 'viem';
+import {
+  AuditHashMismatchError,
+  CHAIN_CONFIG,
+  ERC20_ABI,
+  PROTOCOL_CONSTANTS,
+  QORE_DARK_DESK_ABI,
+  TOKENS,
+  buildAndSealAuditBundle,
+  computeKemKeyHash,
+  computeTradeId,
+  deserializeEnvelope,
+  deserializeQuoteEnvelope,
+  sealRfqEnvelope,
+  serializeEnvelope,
+  serializeKemRecipient,
+  signAndSealQuote,
+  unsealAndVerifyQuote,
+  unsealRfqEnvelope,
+  verifyAndUnsealAuditBundle,
+  type AuditBundlePayload,
+  type KemRecipient,
+  type KemSecretKey,
+  type MakerDirectoryEntry,
+  type Quote,
+  type RelayWsMessage,
+  type RfqPayload,
+  type SealedEnvelope,
+  type SealedQuoteEnvelope,
+  type SerializedSealedEnvelope,
+  type TokenSymbol,
+  type VerifiedQuote,
+} from '@qoredark/shared';
+import {
+  DEFAULT_DESK_ADDRESS,
+  SANDBOX_MAKER_SEEDS,
+  TOKEN_LIST,
+  deriveDeterministicIdentity,
+  getDefaultAuditorIdentity,
+  getTokenByAddress,
+  getTokenBySymbol,
+} from './qorechain';
+
+export type WiretapFeedEvent = Extract<RelayWsMessage, { type: 'wiretap:event' }>;
+
+export interface DecryptedDeskQuote {
+  id: string;
+  deskName: string;
+  verified: VerifiedQuote;
+  envelope: SealedQuoteEnvelope;
+  receivedAtMs: number;
+}
+
+export type RivalDecryptResult =
+  | { decrypted: true; verifiedQuote: VerifiedQuote }
+  | { decrypted: false; errorName: string; error: string };
+
+export type AuditInspectionResult =
+  | {
+      hashMatched: true;
+      computedHash: Hex;
+      onchainHash: Hex;
+      bundle: AuditBundlePayload;
+    }
+  | {
+      hashMatched: false;
+      hashActuallyMatched: boolean;
+      computedHash: Hex;
+      onchainHash: Hex;
+      errorName: string;
+      error: string;
+    };
+
+export interface RelayHealthResponse {
+  ok: boolean;
+  makers: number;
+  activeRfqs: number;
+  storedAudits: number;
+}
+
+export interface VaultTokenBalances {
+  symbol: TokenSymbol;
+  address: Address;
+  decimals: number;
+  isNative: boolean;
+  vaultBalance: bigint;
+  walletBalance: bigint;
+}
+
+export interface OnchainTakerStats {
+  settledFills: bigint;
+  trancheAborts: bigint;
+  settledNotional: bigint;
+}
+
+export interface OnchainRoomInfo {
+  roomId: bigint;
+  admin: Address;
+  isInstitutional: boolean;
+  auditorKemKeyHash: Hex;
+  epoch: bigint;
+  active: boolean;
+  takerIsMember: boolean;
+}
+
+export interface SettledTradeReceipt {
+  tradeId: Hex;
+  quoteHash: Hex;
+  auditBundleHash: Hex;
+  txHash?: Hex;
+  mode: 'onchain' | 'sandbox';
+  winningQuote: DecryptedDeskQuote;
+  settledAtMs: number;
+}
+
+export interface SlashedBondReceipt {
+  quoteHash: Hex;
+  maker: Address;
+  bondToken: Address;
+  slashedAmount: bigint;
+  takerCompensation: bigint;
+  treasuryShare: bigint;
+  txHash?: Hex;
+  mode: 'onchain' | 'sandbox';
+}
+
+function extractQuote(item: VerifiedQuote | { verified: VerifiedQuote }): Quote {
+  return 'quote' in item ? item.quote : item.verified.quote;
+}
+
+/**
+ * Ranks competing quotes by highest `makerAmount / takerAmount` using exact BigInt
+ * cross-multiplication (safe across 6-, 8-, and 18-decimal pairs) without mutating input.
+ * Exact ties preserve relative order cleanly.
+ */
+export function sortQuotesByBestPrice<T extends VerifiedQuote | { verified: VerifiedQuote }>(
+  quotes: readonly T[],
+): T[] {
+  return [...quotes].sort((a, b) => {
+    const qa = extractQuote(a);
+    const qb = extractQuote(b);
+
+    const aInvalid = qa.takerAmount <= 0n || qa.makerAmount <= 0n;
+    const bInvalid = qb.takerAmount <= 0n || qb.makerAmount <= 0n;
+    if (aInvalid && bInvalid) return 0;
+    if (aInvalid) return 1;
+    if (bInvalid) return -1;
+
+    const lhs = qa.makerAmount * qb.takerAmount;
+    const rhs = qb.makerAmount * qa.takerAmount;
+    if (lhs > rhs) return -1;
+    if (lhs < rhs) return 1;
+    return 0;
+  });
+}
+
+/**
+ * Formats effective quote price (`makerToken per 1 takerToken`) with exact BigInt scaling.
+ */
+export function formatEffectivePrice(
+  makerAmount: bigint,
+  makerDecimals: number,
+  takerAmount: bigint,
+  takerDecimals: number,
+  fractionDigits = 4,
+): string {
+  if (takerAmount <= 0n || makerAmount <= 0n) return '0.0000';
+  const scaleFactor = 10n ** BigInt(fractionDigits);
+  const numerator = makerAmount * 10n ** BigInt(takerDecimals) * scaleFactor;
+  const denominator = takerAmount * 10n ** BigInt(makerDecimals);
+  const scaled = numerator / denominator;
+  const whole = scaled / scaleFactor;
+  const frac = (scaled % scaleFactor).toString().padStart(fractionDigits, '0');
+  const wholeFormatted = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${wholeFormatted}.${frac}`;
+}
+
+export function formatTokenAmount(amount: bigint, decimals: number, maxDecimals = 4): string {
+  const raw = formatUnits(amount, decimals);
+  const [intPart, decPart] = raw.split('.');
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  if (!decPart || maxDecimals <= 0) return formattedInt;
+  const trimmedDec = decPart.slice(0, maxDecimals).replace(/0+$/, '');
+  return trimmedDec.length > 0 ? `${formattedInt}.${trimmedDec}` : formattedInt;
+}
+
+/**
+ * Attempts to decrypt and verify a sealed Maker quote using a rival Maker's `ML-KEM-1024`
+ * secret key, returning structured proof of cryptographic blindness when decryption fails.
+ */
+export async function attemptRivalDecryption(
+  envelope: SealedQuoteEnvelope | SerializedSealedEnvelope,
+  rivalKemKeys: KemSecretKey,
+  chainId: number | bigint,
+  deskAddress: Address,
+  expectedRoomEpoch?: bigint,
+): Promise<RivalDecryptResult> {
+  try {
+    const normalized =
+      typeof envelope.roomId === 'string'
+        ? deserializeQuoteEnvelope(envelope as SerializedSealedEnvelope)
+        : (envelope as SealedQuoteEnvelope);
+    const verifiedQuote = await unsealAndVerifyQuote(
+      normalized,
+      rivalKemKeys,
+      chainId,
+      deskAddress,
+      expectedRoomEpoch,
+    );
+    return { decrypted: true, verifiedQuote };
+  } catch (err) {
+    return {
+      decrypted: false,
+      errorName: err instanceof Error ? err.name : 'QoreSealError',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Flips 1 byte of a `0x`-prefixed hex ciphertext to demonstrate tamper detection.
+ */
+export function flipCiphertextByte(ciphertextHex: Hex, byteOffsetFromEnd = 2): Hex {
+  const bytes = hexToBytes(ciphertextHex);
+  if (bytes.length === 0) {
+    throw new Error('Cannot flip byte in empty ciphertext');
+  }
+  const offset = Math.max(1, Math.min(bytes.length, byteOffsetFromEnd));
+  const idx = bytes.length - offset;
+  bytes[idx] ^= 0x01;
+  return toHex(bytes);
+}
+
+/**
+ * Verifies `keccak256(ciphertextBytes) === onchainAuditHash` BEFORE attempting decryption,
+ * then decrypts the Best-Execution bundle with the Auditor's `ML-KEM-1024` secret key.
+ */
+export async function inspectAuditBundle(
+  envelope: SealedEnvelope | SerializedSealedEnvelope,
+  onchainAuditHash: Hex,
+  auditorKeys: KemSecretKey,
+): Promise<AuditInspectionResult> {
+  const normalized =
+    typeof envelope.roomId === 'string'
+      ? deserializeEnvelope(envelope as SerializedSealedEnvelope)
+      : (envelope as SealedEnvelope);
+
+  const computedHash = keccak256(hexToBytes(normalized.ciphertextHex));
+  const hashActuallyMatched = computedHash.toLowerCase() === onchainAuditHash.toLowerCase();
+
+  try {
+    const bundle = await verifyAndUnsealAuditBundle(normalized, onchainAuditHash, auditorKeys);
+    return {
+      hashMatched: true,
+      computedHash,
+      onchainHash: onchainAuditHash,
+      bundle,
+    };
+  } catch (err) {
+    const errorName =
+      err instanceof AuditHashMismatchError
+        ? 'AuditHashMismatchError'
+        : err instanceof Error
+          ? err.name
+          : 'AuditVerificationError';
+    return {
+      hashMatched: false,
+      hashActuallyMatched,
+      computedHash,
+      onchainHash: onchainAuditHash,
+      errorName,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export function buildRandomRfqId(): Hex {
+  const buf = new Uint8Array(32);
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < buf.length; i++) {
+      buf[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return toHex(buf);
+}
+
+// ---------------------------------------------------------------------------
+// Local PQC 3-Maker Sandbox (uses real @qorechain/qoreseal + @qorechain/qoresign)
+// ---------------------------------------------------------------------------
+
+interface SandboxMakerProfile {
+  deskName: string;
+  seedLabel: string;
+  spreadBps: number;
+  supportedRoomIds: string[];
+  minNotionalUsd: number;
+  maxNotionalUsd: number;
+}
+
+const SANDBOX_MAKER_PROFILES: readonly SandboxMakerProfile[] = [
+  {
+    deskName: 'Atlas Tight Desk',
+    seedLabel: SANDBOX_MAKER_SEEDS.atlas,
+    spreadBps: 12,
+    supportedRoomIds: ['0', '1'],
+    minNotionalUsd: 10,
+    maxNotionalUsd: 100_000,
+  },
+  {
+    deskName: 'Bastion Block Desk',
+    seedLabel: SANDBOX_MAKER_SEEDS.bastion,
+    spreadBps: 22,
+    supportedRoomIds: ['0', '1'],
+    minNotionalUsd: 10,
+    maxNotionalUsd: 5_000_000,
+  },
+  {
+    deskName: 'Vanguard RWA Desk',
+    seedLabel: SANDBOX_MAKER_SEEDS.vanguard,
+    spreadBps: 18,
+    supportedRoomIds: ['1', '0'],
+    minNotionalUsd: 10,
+    maxNotionalUsd: 1_000_000,
+  },
+];
+
+const SANDBOX_USD_PRICES_E8: Record<string, bigint> = {
+  [TOKENS.QOR.address.toLowerCase()]: 200_000_000n,
+  [TOKENS.fUSD.address.toLowerCase()]: 100_000_000n,
+  [TOKENS.fETH.address.toLowerCase()]: 320_000_000_000n,
+  [TOKENS.fBTC.address.toLowerCase()]: 9_500_000_000_000n,
+};
+
+let sandboxNonceCounter = BigInt(Date.now()) * 1000n;
+let sandboxGroupCounter = 10_000n;
+
+export function getSandboxMakerDirectory(): MakerDirectoryEntry[] {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return SANDBOX_MAKER_PROFILES.map((profile) => {
+    const id = deriveDeterministicIdentity(profile.seedLabel);
+    return {
+      makerAddress: id.address,
+      deskName: profile.deskName,
+      kemRecipient: serializeKemRecipient(id.kemRecipient),
+      kemKeyHash: id.kemKeyHash,
+      pqcPublicKeyHex: toHex(id.pqcKeys.publicKey),
+      pqcKeyHash: id.pqcKeyHash,
+      supportedRoomIds: [...profile.supportedRoomIds],
+      supportedTokens: TOKEN_LIST.map((t) => t.address),
+      minNotionalUsd: profile.minNotionalUsd,
+      maxNotionalUsd: profile.maxNotionalUsd,
+      updatedAt: nowSec,
+    };
+  });
+}
+
+function computeSandboxMakerAmount(
+  takerToken: Address,
+  takerAmount: bigint,
+  makerToken: Address,
+  spreadBps: number,
+): bigint {
+  const takerCfg = getTokenByAddress(takerToken);
+  const makerCfg = getTokenByAddress(makerToken);
+  if (!takerCfg || !makerCfg) {
+    throw new Error('Unsupported token pair in sandbox');
+  }
+  const takerPrice = SANDBOX_USD_PRICES_E8[takerCfg.address.toLowerCase()];
+  const makerPrice = SANDBOX_USD_PRICES_E8[makerCfg.address.toLowerCase()];
+  const numerator = takerAmount * takerPrice * 10n ** BigInt(makerCfg.decimals);
+  const denominator = makerPrice * 10n ** BigInt(takerCfg.decimals);
+  const midMakerAmount = numerator / denominator;
+  return (midMakerAmount * (10_000n - BigInt(spreadBps))) / 10_000n;
+}
+
+export async function generateSandboxQuotesForRfq(
+  rfqEnvelope: SealedEnvelope,
+  options: {
+    chainId: number;
+    deskAddress: Address;
+    auditorKemRecipient?: KemRecipient;
+    vanguardRoguePulled?: boolean;
+  },
+): Promise<{ envelopes: SealedQuoteEnvelope[]; deskNamesByMaker: Record<string, string> }> {
+  const envelopes: SealedQuoteEnvelope[] = [];
+  const deskNamesByMaker: Record<string, string> = {};
+  const targetHashes = new Set(rfqEnvelope.recipientKeyHashes.map((h) => h.toLowerCase()));
+
+  for (const profile of SANDBOX_MAKER_PROFILES) {
+    if (profile.deskName === 'Vanguard RWA Desk' && options.vanguardRoguePulled) {
+      continue;
+    }
+    const id = deriveDeterministicIdentity(profile.seedLabel);
+    deskNamesByMaker[id.address.toLowerCase()] = profile.deskName;
+
+    if (targetHashes.size > 0 && !targetHashes.has(id.kemKeyHash.toLowerCase())) {
+      continue;
+    }
+    if (!profile.supportedRoomIds.includes(rfqEnvelope.roomId.toString())) {
+      continue;
+    }
+
+    const expectedEpoch = rfqEnvelope.roomId === 0n ? undefined : rfqEnvelope.roomEpoch;
+    const rfq = await unsealRfqEnvelope(rfqEnvelope, id.kemKeys, expectedEpoch);
+    const makerAmount = computeSandboxMakerAmount(
+      rfq.takerToken,
+      rfq.takerAmount,
+      rfq.makerToken,
+      profile.spreadBps,
+    );
+    if (makerAmount <= 0n) continue;
+
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+    const proposedDeadline = nowSec + 120n;
+    const deadline = proposedDeadline <= rfq.deadline ? proposedDeadline : rfq.deadline;
+
+    const quote: Quote = {
+      rfqId: rfq.rfqId,
+      roomId: rfq.roomId,
+      roomEpoch: rfq.roomEpoch,
+      maker: id.address,
+      taker: getAddress(rfq.taker),
+      makerToken: getAddress(rfq.makerToken),
+      makerAmount,
+      takerToken: getAddress(rfq.takerToken),
+      takerAmount: rfq.takerAmount,
+      deadline,
+      nonce: ++sandboxNonceCounter,
+      inventoryGroupId: ++sandboxGroupCounter,
+    };
+
+    const auditor = rfq.roomId !== 0n ? options.auditorKemRecipient : undefined;
+    const sealed = await signAndSealQuote(
+      quote,
+      options.chainId,
+      options.deskAddress,
+      id.pqcKeys.secretKey,
+      id.pqcKeys.publicKey,
+      rfq.takerKemRecipient,
+      auditor,
+    );
+    envelopes.push(sealed);
+  }
+
+  return { envelopes, deskNamesByMaker };
+}
+
+export interface LocalPqcRfqRoundParams {
+  takerKemKeys: KemSecretKey;
+  takerAddress: Address;
+  takerTokenSymbol: TokenSymbol;
+  makerTokenSymbol: TokenSymbol;
+  takerAmountFormatted: string;
+  roomId: bigint;
+  roomEpoch: bigint;
+  deskAddress?: Address;
+  chainId?: number;
+  auditorKemRecipient?: KemRecipient;
+  auditorKemKeys?: KemSecretKey;
+}
+
+export interface LocalPqcRfqRoundResult {
+  rfq: RfqPayload;
+  rfqEnvelope: SealedEnvelope;
+  quotes: DecryptedDeskQuote[];
+  rankedQuotes: DecryptedDeskQuote[];
+  wiretapEvents: WiretapFeedEvent[];
+  auditEnvelope: SealedEnvelope;
+  auditBundleHash: Hex;
+  tradeId: Hex;
+  auditInspection: AuditInspectionResult;
+}
+
+/**
+ * Executes a complete end-to-end local PQC Dark RFQ cycle (multi-recipient RFQ seal ->
+ * 3 Maker blind quotes -> Taker ML-DSA-87 verify & rank -> Auditor Best-Execution bundle).
+ */
+export async function runLocalPqcRfqRound(
+  params: LocalPqcRfqRoundParams,
+): Promise<LocalPqcRfqRoundResult> {
+  const deskAddress = getAddress(params.deskAddress ?? DEFAULT_DESK_ADDRESS);
+  const chainId = params.chainId ?? CHAIN_CONFIG.evmChainId;
+  const auditorId = getDefaultAuditorIdentity();
+  const auditorRecipient = params.auditorKemRecipient ?? auditorId.kemRecipient;
+  const auditorKeys = params.auditorKemKeys ?? auditorId.kemKeys;
+
+  const takerToken = getTokenBySymbol(params.takerTokenSymbol);
+  const makerToken = getTokenBySymbol(params.makerTokenSymbol);
+  const takerAmount = parseUnits(params.takerAmountFormatted, takerToken.decimals);
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  const takerRecipient: KemRecipient = {
+    mlkemPublicKey: params.takerKemKeys.mlkemPublicKey,
+    x25519PublicKey: params.takerKemKeys.x25519PublicKey,
+  };
+
+  const rfq: RfqPayload = {
+    rfqId: buildRandomRfqId(),
+    roomId: params.roomId,
+    roomEpoch: params.roomEpoch,
+    taker: getAddress(params.takerAddress),
+    takerToken: takerToken.address,
+    takerAmount,
+    makerToken: makerToken.address,
+    deadline: BigInt(nowSec + PROTOCOL_CONSTANTS.maxQuoteTtlSeconds),
+    takerKemRecipient: takerRecipient,
+    createdAt: nowSec,
+  };
+
+  const makers = getSandboxMakerDirectory();
+  const makerRecipients: KemRecipient[] = makers.map((m) => ({
+    mlkemPublicKey: hexToBytes(m.kemRecipient.mlkemPublicKeyHex),
+    x25519PublicKey: m.kemRecipient.x25519PublicKeyHex
+      ? hexToBytes(m.kemRecipient.x25519PublicKeyHex)
+      : undefined,
+  }));
+
+  const rfqEnvelope = await sealRfqEnvelope(
+    rfq,
+    makerRecipients,
+    params.roomId !== 0n ? auditorRecipient : undefined,
+  );
+
+  const wiretapEvents: WiretapFeedEvent[] = [
+    {
+      type: 'wiretap:event',
+      channel: 'rfq',
+      envelope: serializeEnvelope(rfqEnvelope),
+      observedAt: Date.now(),
+    },
+  ];
+
+  const { envelopes, deskNamesByMaker } = await generateSandboxQuotesForRfq(rfqEnvelope, {
+    chainId,
+    deskAddress,
+    auditorKemRecipient: auditorRecipient,
+  });
+
+  const quotes: DecryptedDeskQuote[] = [];
+  for (const env of envelopes) {
+    wiretapEvents.push({
+      type: 'wiretap:event',
+      channel: 'quote',
+      envelope: serializeEnvelope(env),
+      observedAt: Date.now(),
+    });
+    const verified = await unsealAndVerifyQuote(
+      env,
+      params.takerKemKeys,
+      chainId,
+      deskAddress,
+      params.roomId === 0n ? undefined : params.roomEpoch,
+    );
+    quotes.push({
+      id: `${verified.quote.maker.toLowerCase()}-${verified.quote.nonce.toString()}`,
+      deskName: deskNamesByMaker[verified.quote.maker.toLowerCase()] ?? 'Maker Desk',
+      verified,
+      envelope: env,
+      receivedAtMs: Date.now(),
+    });
+  }
+
+  const rankedQuotes = sortQuotesByBestPrice(quotes);
+  if (rankedQuotes.length === 0) {
+    throw new Error('No quotes generated in local PQC RFQ round');
+  }
+
+  const winner = rankedQuotes[0];
+  const provisionalAudit: AuditBundlePayload = {
+    version: 1,
+    rfq,
+    winningQuoteHash: winner.verified.quoteHash,
+    allQuotes: rankedQuotes.map((entry, idx) => ({
+      quote: entry.verified.quote,
+      quoteHash: entry.verified.quoteHash,
+      makerSignatureHex: entry.verified.makerSignatureHex,
+      makerPublicKeyHex: entry.verified.makerPublicKeyHex,
+      selected: idx === 0,
+    })),
+    settlementMode: 'instant',
+    createdAt: Math.floor(Date.now() / 1000),
+  };
+
+  const { envelope: auditEnvelope, bundleHash: auditBundleHash } = await buildAndSealAuditBundle(
+    provisionalAudit,
+    auditorRecipient,
+  );
+
+  const tradeId = computeTradeId(winner.verified.quoteHash, auditBundleHash, 1n);
+  const auditInspection = await inspectAuditBundle(auditEnvelope, auditBundleHash, auditorKeys);
+
+  return {
+    rfq,
+    rfqEnvelope,
+    quotes,
+    rankedQuotes,
+    wiretapEvents,
+    auditEnvelope,
+    auditBundleHash,
+    tradeId,
+    auditInspection,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Blind Relay HTTP Helpers
+// ---------------------------------------------------------------------------
+
+export async function fetchRelayHealth(relayHttpUrl: string): Promise<RelayHealthResponse> {
+  const res = await fetch(`${relayHttpUrl.replace(/\/$/, '')}/api/health`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error(`Relay health check failed (${res.status})`);
+  }
+  return (await res.json()) as RelayHealthResponse;
+}
+
+export async function fetchRelayMakers(relayHttpUrl: string): Promise<MakerDirectoryEntry[]> {
+  const res = await fetch(`${relayHttpUrl.replace(/\/$/, '')}/api/makers`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch relay makers (${res.status})`);
+  }
+  const data = (await res.json()) as { makers: MakerDirectoryEntry[] };
+  return data.makers ?? [];
+}
+
+export async function fetchRelayWiretap(relayHttpUrl: string): Promise<WiretapFeedEvent[]> {
+  const res = await fetch(`${relayHttpUrl.replace(/\/$/, '')}/api/wiretap`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch relay wiretap (${res.status})`);
+  }
+  const data = (await res.json()) as { events: WiretapFeedEvent[] };
+  return data.events ?? [];
+}
+
+export async function postRelayAuditBundle(
+  relayHttpUrl: string,
+  tradeId: Hex,
+  envelope: SealedEnvelope | SerializedSealedEnvelope,
+): Promise<{ stored: boolean; tradeId: string }> {
+  const serialized =
+    typeof envelope.roomId === 'string'
+      ? (envelope as SerializedSealedEnvelope)
+      : serializeEnvelope(envelope as SealedEnvelope);
+  const res = await fetch(`${relayHttpUrl.replace(/\/$/, '')}/api/audits/${tradeId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(serialized),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Failed to store audit bundle (${res.status}): ${errText}`);
+  }
+  return (await res.json()) as { stored: boolean; tradeId: string };
+}
+
+export async function fetchRelayAuditBundle(
+  relayHttpUrl: string,
+  tradeId: Hex,
+): Promise<SerializedSealedEnvelope> {
+  const res = await fetch(`${relayHttpUrl.replace(/\/$/, '')}/api/audits/${tradeId}`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Failed to fetch audit bundle (${res.status}): ${errText}`);
+  }
+  return (await res.json()) as SerializedSealedEnvelope;
+}
+
+export async function triggerDemoRogueWithdraw(
+  relayHttpUrl: string,
+  params: { token: Address | TokenSymbol; action?: 'withdraw' | 'restock'; recipient?: Address },
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`${relayHttpUrl.replace(/\/$/, '')}/api/demo/rogue-withdraw`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Rogue withdraw trigger failed (${res.status}): ${errText}`);
+  }
+  return (await res.json()) as Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------------------
+// QoreDarkDesk On-Chain Read / Write Wrappers (Chain 9800)
+// ---------------------------------------------------------------------------
+
+export async function readVaultBalances(
+  publicClient: PublicClient,
+  deskAddress: Address,
+  account: Address,
+): Promise<VaultTokenBalances[]> {
+  const user = getAddress(account);
+  const desk = getAddress(deskAddress);
+
+  return Promise.all(
+    TOKEN_LIST.map(async (token) => {
+      const [vaultBalance, walletBalance] = await Promise.all([
+        publicClient
+          .readContract({
+            address: desk,
+            abi: QORE_DARK_DESK_ABI,
+            functionName: 'balances',
+            args: [user, token.address],
+          })
+          .catch(() => 0n) as Promise<bigint>,
+        token.isNative
+          ? publicClient.getBalance({ address: user }).catch(() => 0n)
+          : (publicClient
+              .readContract({
+                address: token.address,
+                abi: ERC20_ABI,
+                functionName: 'balanceOf',
+                args: [user],
+              })
+              .catch(() => 0n) as Promise<bigint>),
+      ]);
+
+      return {
+        symbol: token.symbol,
+        address: token.address,
+        decimals: token.decimals,
+        isNative: token.isNative,
+        vaultBalance,
+        walletBalance,
+      };
+    }),
+  );
+}
+
+export async function readTakerStats(
+  publicClient: PublicClient,
+  deskAddress: Address,
+  taker: Address,
+): Promise<OnchainTakerStats> {
+  const result = (await publicClient.readContract({
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'takerStats',
+    args: [getAddress(taker)],
+  })) as readonly [bigint, bigint, bigint];
+
+  return {
+    settledFills: result[0],
+    trancheAborts: result[1],
+    settledNotional: result[2],
+  };
+}
+
+export async function readRoomInfo(
+  publicClient: PublicClient,
+  deskAddress: Address,
+  roomId: bigint,
+  taker?: Address,
+): Promise<OnchainRoomInfo> {
+  const desk = getAddress(deskAddress);
+  const [roomTuple, isMember] = await Promise.all([
+    publicClient.readContract({
+      address: desk,
+      abi: QORE_DARK_DESK_ABI,
+      functionName: 'rooms',
+      args: [roomId],
+    }) as Promise<readonly [Address, boolean, Hex, bigint, boolean]>,
+    taker
+      ? (publicClient.readContract({
+          address: desk,
+          abi: QORE_DARK_DESK_ABI,
+          functionName: 'roomMembers',
+          args: [roomId, getAddress(taker)],
+        }) as Promise<boolean>)
+      : Promise.resolve(false),
+  ]);
+
+  return {
+    roomId,
+    admin: roomTuple[0],
+    isInstitutional: roomTuple[1],
+    auditorKemKeyHash: roomTuple[2],
+    epoch: roomTuple[3],
+    active: roomTuple[4],
+    takerIsMember: roomId === 0n ? true : Boolean(isMember),
+  };
+}
+
+export async function getAnchoredAuditHash(
+  publicClient: PublicClient,
+  deskAddress: Address,
+  tradeId: Hex,
+): Promise<Hex> {
+  return (await publicClient.readContract({
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'anchoredAudits',
+    args: [tradeId],
+  })) as Hex;
+}
+
+export async function readMakerBond(
+  publicClient: PublicClient,
+  deskAddress: Address,
+  maker: Address,
+  bondToken: Address,
+): Promise<bigint> {
+  return (await publicClient.readContract({
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'makerBonds',
+    args: [getAddress(maker), getAddress(bondToken)],
+  })) as bigint;
+}
+
+export async function depositNativeToVault(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  amount: bigint,
+): Promise<Hex> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const hash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'depositNative',
+    value: amount,
+  });
+  await publicClient.waitForTransactionReceipt({ hash });
+  return hash;
+}
+
+export async function depositErc20ToVault(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  token: Address,
+  amount: bigint,
+): Promise<Hex> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const desk = getAddress(deskAddress);
+  const tokenAddr = getAddress(token);
+
+  const allowance = (await publicClient.readContract({
+    address: tokenAddr,
+    abi: ERC20_ABI,
+    functionName: 'allowance',
+    args: [account.address, desk],
+  })) as bigint;
+
+  if (allowance < amount) {
+    const approveHash = await walletClient.writeContract({
+      account,
+      chain: walletClient.chain ?? null,
+      address: tokenAddr,
+      abi: ERC20_ABI,
+      functionName: 'approve',
+      args: [desk, amount],
+    });
+    await publicClient.waitForTransactionReceipt({ hash: approveHash });
+  }
+
+  const hash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: desk,
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'deposit',
+    args: [tokenAddr, amount],
+  });
+  await publicClient.waitForTransactionReceipt({ hash });
+  return hash;
+}
+
+export async function withdrawToStealth(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  token: Address,
+  amount: bigint,
+  stealthRecipient: Address,
+): Promise<Hex> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const hash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: getAddress(deskAddress),
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'withdrawTo',
+    args: [getAddress(token), amount, getAddress(stealthRecipient)],
+  });
+  await publicClient.waitForTransactionReceipt({ hash });
+  return hash;
+}
+
+export async function executeFillQuote(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  verifiedQuote: VerifiedQuote,
+  auditBundleHash: Hex,
+): Promise<{ txHash: Hex; tradeId: Hex }> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const desk = getAddress(deskAddress);
+
+  const txHash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: desk,
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'fillQuote',
+    args: [
+      verifiedQuote.quote,
+      verifiedQuote.makerSignatureHex,
+      verifiedQuote.makerPublicKeyHex,
+      auditBundleHash,
+    ],
+  });
+
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  const logs = parseEventLogs({
+    abi: QORE_DARK_DESK_ABI,
+    logs: receipt.logs,
+    eventName: 'QuoteFilled',
+  });
+
+  const tradeId =
+    logs[0]?.args.tradeId ??
+    computeTradeId(verifiedQuote.quoteHash, auditBundleHash, receipt.blockNumber);
+
+  return { txHash, tradeId };
+}
+
+export async function executeSlashMakerDefault(
+  walletClient: WalletClient,
+  publicClient: PublicClient,
+  deskAddress: Address,
+  verifiedQuote: VerifiedQuote,
+): Promise<SlashedBondReceipt> {
+  const account = walletClient.account;
+  if (!account) throw new Error('Wallet account not connected');
+  const desk = getAddress(deskAddress);
+
+  const txHash = await walletClient.writeContract({
+    account,
+    chain: walletClient.chain ?? null,
+    address: desk,
+    abi: QORE_DARK_DESK_ABI,
+    functionName: 'slashMakerDefault',
+    args: [
+      verifiedQuote.quote,
+      verifiedQuote.makerSignatureHex,
+      verifiedQuote.makerPublicKeyHex,
+    ],
+  });
+
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  const logs = parseEventLogs({
+    abi: QORE_DARK_DESK_ABI,
+    logs: receipt.logs,
+    eventName: 'MakerSlashed',
+  });
+
+  const eventArgs = logs[0]?.args;
+  const fallbackTotal = (verifiedQuote.quote.makerAmount * BigInt(PROTOCOL_CONSTANTS.slashBps)) / 10_000n;
+  const fallbackTaker = fallbackTotal / 2n;
+
+  return {
+    quoteHash: eventArgs?.quoteHash ?? verifiedQuote.quoteHash,
+    maker: eventArgs?.maker ?? verifiedQuote.quote.maker,
+    bondToken: eventArgs?.bondToken ?? verifiedQuote.quote.makerToken,
+    slashedAmount: eventArgs?.slashedAmount ?? fallbackTotal,
+    takerCompensation: eventArgs?.takerCompensation ?? fallbackTaker,
+    treasuryShare: eventArgs?.treasuryShare ?? fallbackTotal - fallbackTaker,
+    txHash,
+    mode: 'onchain',
+  };
+}
+
+export function buildDemoSeededVaultBalances(): VaultTokenBalances[] {
+  return [
+    {
+      symbol: 'QOR',
+      address: TOKENS.QOR.address,
+      decimals: TOKENS.QOR.decimals,
+      isNative: true,
+      vaultBalance: 50_000n * 10n ** 18n,
+      walletBalance: 12_500n * 10n ** 18n,
+    },
+    {
+      symbol: 'fUSD',
+      address: TOKENS.fUSD.address,
+      decimals: TOKENS.fUSD.decimals,
+      isNative: false,
+      vaultBalance: 250_000n * 10n ** 6n,
+      walletBalance: 75_000n * 10n ** 6n,
+    },
+    {
+      symbol: 'fETH',
+      address: TOKENS.fETH.address,
+      decimals: TOKENS.fETH.decimals,
+      isNative: false,
+      vaultBalance: 80n * 10n ** 18n,
+      walletBalance: 20n * 10n ** 18n,
+    },
+    {
+      symbol: 'fBTC',
+      address: TOKENS.fBTC.address,
+      decimals: TOKENS.fBTC.decimals,
+      isNative: false,
+      vaultBalance: 3n * 10n ** 8n,
+      walletBalance: 1n * 10n ** 8n,
+    },
+  ];
+}
+
+export { computeKemKeyHash };
