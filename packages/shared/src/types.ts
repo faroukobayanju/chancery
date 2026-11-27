@@ -1,0 +1,235 @@
+import type { Address, Hex } from 'viem';
+import type { SealKeyPair, SealRecipient } from '@qorechain/qoreseal';
+
+export type KemRecipient = SealRecipient;
+export type KemSecretKey = SealKeyPair;
+
+export interface SerializedKemRecipient {
+  mlkemPublicKeyHex: Hex;
+  x25519PublicKeyHex?: Hex;
+}
+
+/**
+ * Canonical Quote struct matching Solidity `QoreDarkDesk.Quote` field-for-field.
+ */
+export interface Quote {
+  rfqId: Hex;
+  roomId: bigint;
+  roomEpoch: bigint;
+  maker: Address;
+  taker: Address;
+  makerToken: Address;
+  makerAmount: bigint;
+  takerToken: Address;
+  takerAmount: bigint;
+  deadline: bigint;
+  nonce: bigint;
+  inventoryGroupId: bigint;
+}
+
+/**
+ * JSON-safe representation of `Quote` using decimal strings for uint fields.
+ */
+export interface SerializedQuote {
+  rfqId: Hex;
+  roomId: string;
+  roomEpoch: string;
+  maker: Address;
+  taker: Address;
+  makerToken: Address;
+  makerAmount: string;
+  takerToken: Address;
+  takerAmount: string;
+  deadline: string;
+  nonce: string;
+  inventoryGroupId: string;
+}
+
+export interface RfqPayload {
+  rfqId: Hex;
+  roomId: bigint;
+  roomEpoch: bigint;
+  taker: Address;
+  takerToken: Address;
+  takerAmount: bigint;
+  makerToken: Address;
+  deadline: bigint;
+  takerKemRecipient: KemRecipient;
+  createdAt?: number;
+}
+
+export interface SerializedRfqPayload {
+  rfqId: Hex;
+  roomId: string;
+  roomEpoch: string;
+  taker: Address;
+  takerToken: Address;
+  takerAmount: string;
+  makerToken: Address;
+  deadline: string;
+  takerKemRecipient: SerializedKemRecipient;
+  createdAt?: number;
+}
+
+export type EnvelopeKind = 'rfq' | 'quote' | 'audit';
+
+export interface SealedEnvelope {
+  version: 1;
+  kind: EnvelopeKind;
+  chainId: string;
+  purpose: string;
+  roomId: bigint;
+  roomEpoch: bigint;
+  envelopeId: Hex;
+  recipientKeyHashes: Hex[];
+  ciphertextHex: Hex;
+  createdAt: number;
+}
+
+export interface SealedQuoteEnvelope extends SealedEnvelope {
+  kind: 'quote';
+  rfqId: Hex;
+}
+
+export interface SerializedSealedEnvelope {
+  version: 1;
+  kind: EnvelopeKind;
+  chainId: string;
+  purpose: string;
+  roomId: string;
+  roomEpoch: string;
+  envelopeId: Hex;
+  recipientKeyHashes: Hex[];
+  ciphertextHex: Hex;
+  createdAt: number;
+  rfqId?: Hex;
+}
+
+export interface VerifiedQuote {
+  quote: Quote;
+  quoteHash: Hex;
+  makerSignature: Uint8Array;
+  makerSignatureHex: Hex;
+  makerPublicKey: Uint8Array;
+  makerPublicKeyHex: Hex;
+  makerPqcKeyHash: Hex;
+}
+
+export type FirmQuote = VerifiedQuote;
+
+export type SettlementMode = 'instant' | 'tranche' | 'netted';
+
+export interface AuditQuoteRecord {
+  quote: Quote;
+  quoteHash: Hex;
+  makerSignatureHex: Hex;
+  makerPublicKeyHex: Hex;
+  selected: boolean;
+}
+
+export interface SerializedAuditQuoteRecord {
+  quote: SerializedQuote;
+  quoteHash: Hex;
+  makerSignatureHex: Hex;
+  makerPublicKeyHex: Hex;
+  selected: boolean;
+}
+
+export interface AuditBundlePayload {
+  version: 1;
+  rfq: RfqPayload;
+  allQuotes: AuditQuoteRecord[];
+  winningQuoteHash: Hex;
+  settlementMode?: SettlementMode;
+  tradeId?: Hex;
+  createdAt: number;
+}
+
+export type AuditBundle = AuditBundlePayload;
+
+export interface SerializedAuditBundlePayload {
+  version: 1;
+  rfq: SerializedRfqPayload;
+  allQuotes: SerializedAuditQuoteRecord[];
+  winningQuoteHash: Hex;
+  settlementMode?: SettlementMode;
+  tradeId?: Hex;
+  createdAt: number;
+}
+
+export interface MakerDirectoryEntry {
+  makerAddress: Address;
+  deskName: string;
+  kemRecipient: SerializedKemRecipient;
+  kemKeyHash: Hex;
+  pqcPublicKeyHex: Hex;
+  pqcKeyHash: Hex;
+  supportedRoomIds: string[];
+  supportedTokens: Address[];
+  minNotionalUsd?: number;
+  maxNotionalUsd?: number;
+  updatedAt: number;
+}
+
+export type RelayWsMessage =
+  | { type: 'maker:register'; maker: MakerDirectoryEntry }
+  | { type: 'maker:directory'; makers: MakerDirectoryEntry[] }
+  | { type: 'rfq:broadcast'; envelope: SerializedSealedEnvelope }
+  | { type: 'quote:deliver'; envelope: SerializedSealedEnvelope }
+  | {
+      type: 'wiretap:event';
+      channel: 'rfq' | 'quote' | 'audit';
+      envelope: SerializedSealedEnvelope;
+      observedAt: number;
+    }
+  | { type: 'relay:error'; code: string; message: string };
+
+export class StaleRoomEpochError extends Error {
+  readonly code = 'STALE_ROOM_EPOCH' as const;
+  readonly expectedEpoch: bigint;
+  readonly actualEpoch: bigint;
+
+  constructor(expectedEpoch: bigint, actualEpoch: bigint) {
+    super(
+      `StaleRoomEpoch: expected roomEpoch ${expectedEpoch.toString()}, got ${actualEpoch.toString()}`,
+    );
+    this.name = 'StaleRoomEpochError';
+    this.expectedEpoch = expectedEpoch;
+    this.actualEpoch = actualEpoch;
+  }
+}
+
+export class AuditHashMismatchError extends Error {
+  readonly code = 'AUDIT_HASH_MISMATCH' as const;
+  readonly expectedHash: Hex;
+  readonly actualHash: Hex;
+
+  constructor(expectedHash: Hex, actualHash: Hex) {
+    super(`AuditHashMismatch: expected ${expectedHash}, got ${actualHash}`);
+    this.name = 'AuditHashMismatchError';
+    this.expectedHash = expectedHash;
+    this.actualHash = actualHash;
+  }
+}
+
+export class InvalidQuoteSignatureError extends Error {
+  readonly code = 'INVALID_QUOTE_SIGNATURE' as const;
+  readonly quoteHash: Hex;
+
+  constructor(quoteHash: Hex, detail?: string) {
+    super(
+      `InvalidQuoteSignature: ML-DSA-87 verification failed for quote ${quoteHash}${detail ? ` (${detail})` : ''}`,
+    );
+    this.name = 'InvalidQuoteSignatureError';
+    this.quoteHash = quoteHash;
+  }
+}
+
+export class EnvelopeValidationError extends Error {
+  readonly code = 'ENVELOPE_VALIDATION_ERROR' as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'EnvelopeValidationError';
+  }
+}
