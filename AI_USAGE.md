@@ -1,7 +1,7 @@
 # AI Usage & Engineering Methodology (`AI_USAGE.md`)
 
 > Submitted for the **Build Before Q-Day — Best AI-Native Build (+$500)** award.
-> Every architectural decision, broken invariant, vulnerability catch, and test count below maps directly to verified commits on branch `feat/qoredark-v1` (base `ea823e3` through `2dae50b` + final Task 9 submission commit).
+> Every architectural decision, broken invariant, vulnerability catch, and test count below maps directly to verified commits on branch `feat/qoredark-v1` (base `ea823e3` through final whole-branch audit fix wave `ccb99d1` + docs sync).
 
 ---
 
@@ -40,8 +40,8 @@ QoreDark was directed by solo founder **`@faroukobayanju`** using a structured *
    ├── Per-Task TDD Implementer (RED fail -> minimal GREEN pass)
    └── Read-Only Adversarial Reviewer (caught Critical/Important bugs -> Fix Rounds -> Re-Review)
          │
-[5. Live QoreScan CBOM + Full Verification Gate]
-   └── Foundry (38/38) + Vitest (34 offline + 1 opt-in live Chain 9800 probe = 35) + tsc + Next.js build + CycloneDX 1.6 CBOM
+[5. Live QoreScan CBOM + Whole-Branch Adversarial Audit & Clean Verification Gate]
+   └── Foundry (41/41) + Vitest (37 offline + 1 opt-in live Chain 9800 probe = 38) + clean-checkout tsc + Next.js build + CycloneDX 1.6 CBOM
 ```
 
 ### Independent Cross-Model Second Opinion: Two Broken Invariants Caught Pre-Code
@@ -72,19 +72,20 @@ Every entry below reflects an actual bug or vulnerability caught during probing 
 | **Task 6** | Adversarial Frontend Security Reviewer (Fix Round 1) | 1. **Predictable QoreX KEM key:** Deriving browser `ML-KEM-1024` keys from the public EVM address let anyone reconstruct the Taker's session secret key.<br>2. **Unverified WS quotes:** Incoming `quote:deliver` messages were accepted without checking RFQ term parity or directory `pqcKeyHash`.<br>3. **Silent signer fallback:** Missing `walletClient` on QoreX live mode could fall through toward sandbox state.<br>4. **Demo balance/replay bugs + stealth key backup:** Missing balance checks, replay tracking, and stealth exit key export. | Replaced deterministic address derivation with CSPRNG `generateSealKeys()` (`createRandomSessionKemIdentity`); enforced `validateDeliveredQuote`, fail-closed `QOREX_SIGNER_UNAVAILABLE_MSG`, `validateDemoSettlement`, `consumedQuoteHashes` replay protection, and RAM-only stealth private key reveal/copy controls (`c989aa6` -> `44ecd4b`). |
 | **Task 7** | Adversarial Layer 2 Escrow Reviewer (Fix Round 1) | `executeOpenTrancheEscrow` and `executeReleaseTranche` masked reverted transaction receipts and fell back to computed IDs / tranche index `0` when event logs were absent; `RfqDesk.tsx` tranche preview ignored live `protocolFeeBps`. | Enforced fail-closed `receipt.status !== 'success'` and missing-event-log throws in `apps/web/src/lib/deskClient.ts`, and wired live `readProtocolFeeBps` into `RfqDesk.tsx` preview schedules (`7e33e20` -> `704959e`). |
 | **Task 8** | Adversarial Netting Reviewer + Re-Reviewer (2 Fix Rounds) | **Round 1:** Taker could extend an expiring quote's deadline (`batch.deadline > q.deadline`); cross-batch `inventoryGroupId` reuse & missing on-chain `usedNonces`/`groupConsumed` checks in `cosignNettedBatchProposal`; queue room/epoch mismatch & 64-fill cap.<br>**Round 2 (Re-Review):** Discovered an **async RPC TOCTOU race condition** inside `cosignNettedBatchProposal` where concurrent proposals awaited `publicClient.readContract` before committing `usedNonces`/`inventoryGroupId` sets, allowing two concurrent requests to double-cosign. | **Round 1 (`0d22eaa`):** Enforced `batch.deadline <= q.deadline`, persistent `nettedQuoteNonces` / `nettedInventoryGroupIds`, on-chain `usedNonces` & `groupConsumed` RPC checks, room/epoch inheritance (`canQueueQuoteForNetting`, `resolveNettingBatchTarget`).<br>**Round 2 (`2dae50b`):** Added FIFO `cosignLock` async mutex wrapping `executeCosignNettedBatchProposal` plus a concurrent `40ms`-delayed JSON-RPC regression test proving only 1 of 2 racing co-signs succeeds (`d11f198` -> `0d22eaa` -> `2dae50b`). |
+| **Final Audit** | Whole-Branch Adversarial Reviewer (`pro`) | **Critical:** `settleNettedEpoch` did not consume constituent quote `usedNonces` or `groupConsumed` on-chain, enabling risk-free post-netting Maker bond slashing and cross-mode `fillQuote` replay.<br>**Important (7):** Unchecked Layer 1 `deskClient.ts` receipts/fallback IDs; repeat rogue slash error after restock; unhandled RPC rejection in `syncChainState`; missing TTL expiry guards & frozen `nowSec` in `NettingDrawer`; stale RFQ/netting state across `activeAddress` switch; default `roomId = 1n` conflicting with `0x...0a02`; clean-checkout `pnpm typecheck` failing before `next build`. | Added `ConsumedQuoteRef[]` committed into `NETTED_BATCH_TYPEHASH` (new pinned Chain `9800` `nettedBatchHash` `0x3898...70e7`), atomic `usedNonces`/`groupConsumed` consumption in `settleNettedEpoch`, 1-to-1 `consumedQuotes` check in `DarkMakerClient.cosignNettedBatchProposal`, fail-closed Layer 1 receipt/log checks, repeat-slash restock cleanup, `syncChainState` catch handler, 1s TTL ticker & expiry validators, `activeAddress` reset, default Open Room `0`, and `next typegen && tsc --noEmit` (`ccb99d1`). |
 
 ---
 
 ## 4. Commit-Backed Verification Summary
 
-All suites execute **34 deterministic offline tests** (with real `@qorechain/qoreseal` `ML-KEM-1024 + X25519` and `@qorechain/qoresign` `ML-DSA-87` cryptography, plus full EVM bytecode + ABI parity in Foundry), alongside **1 opt-in live Chain `9800` RPC probe** (`35` Vitest tests total when `QORE_LIVE_PROBE=1` is enabled):
+All suites execute **78 deterministic offline tests** (`41` Foundry + `37` Vitest with real `@qorechain/qoreseal` `ML-KEM-1024 + X25519` and `@qorechain/qoresign` `ML-DSA-87` cryptography), alongside **1 opt-in live Chain `9800` RPC probe** (`38` Vitest tests total when `QORE_LIVE_PROBE=1` is enabled):
 
 | Layer | Command | Verified Result |
 |---|---|---|
-| **Smart Contracts (`contracts/`)** | `forge build --force && forge lint && forge test -vv` | **38 / 38 tests passing** (`PqcLib.t.sol`: 6, `QoreDarkDesk.Core.t.sol`: 13, `QoreDarkDesk.SlashingRooms.t.sol`: 11, `QoreDarkDesk.Layer2.t.sol`: 8); zero lint warnings |
-| **Shared Crypto (Offline) & Live Chain 9800 Probe** | `pnpm --filter @qoredark/shared test` / `QORE_LIVE_PROBE=1 pnpm --filter @qoredark/shared test` | **9 / 9 offline passing** (`1` gated live probe skipped cleanly by default); **10 / 10 passing** with `QORE_LIVE_PROBE=1` (`sdk-probe.test.ts` live `https://evm-testnet.qore.host` `0x...0a01`/`0x...0a02` & ERC-20 probe + `crypto.test.ts` exact Solidity `quoteHash` & `nettedBatchHash` parity) |
-| **Maker SDK** | `pnpm --filter @qoredark/maker-sdk test` | **8 / 8 tests passing** (private fill-rate pricing, global `inventoryGroupId` isolation, CLI key wiring, netting validation, concurrent RPC TOCTOU mutex) |
+| **Smart Contracts (`contracts/`)** | `forge lint && forge build --force && forge test -vv` | **41 / 41 tests passing** (`PqcLib.t.sol`: 6, `QoreDarkDesk.Core.t.sol`: 13, `QoreDarkDesk.SlashingRooms.t.sol`: 11, `QoreDarkDesk.Layer2.t.sol`: 11); zero lint warnings |
+| **Shared Crypto (Offline) & Live Chain 9800 Probe** | `pnpm --filter @qoredark/shared test` / `QORE_LIVE_PROBE=1 pnpm --filter @qoredark/shared test` | **9 / 9 offline passing** (`1` gated live probe skipped cleanly by default); `crypto.test.ts` pins exact Solidity `quoteHash` (`0x85c0...3f42`) & `nettedBatchHash` (`0x3898...70e7`) parity |
+| **Maker SDK** | `pnpm --filter @qoredark/maker-sdk test` | **9 / 9 tests passing** (private fill-rate pricing, global `inventoryGroupId` isolation, CLI key wiring, `consumedQuotes` 1-to-1 parity guard, concurrent RPC TOCTOU mutex) |
 | **Blind Relay & 3 Demo Desks** | `pnpm --filter @qoredark/relay test` | **6 / 6 tests passing** (zero-key WS routing, TTL eviction, `409` conflict, streaming `413`, capacity/hijack bounds, dual-`ML-DSA-87` netting routing) |
-| **Next.js Terminal & Inspector** | `pnpm --filter @qoredark/web test` | **11 / 11 tests passing** (ranking, rival decrypt failure, 1-byte tamper `AuditHashMismatchError`, CSPRNG QoreX KEM keys, WS verification, tranche & netting client guards) |
-| **Typecheck & Production Build** | `pnpm typecheck && pnpm build` | **0 TypeScript errors** across all 4 packages; clean Next.js 15 production build (`/` static prerendered) |
+| **Next.js Terminal & Inspector** | `pnpm --filter @qoredark/web test` | **13 / 13 tests passing** (ranking, rival decrypt failure, 1-byte tamper `AuditHashMismatchError`, CSPRNG QoreX KEM keys, WS verification, fail-closed L1/L2 receipts, TTL expiry & netting guards) |
+| **Clean-Checkout Typecheck & Build** | `rm -rf apps/web/.next && pnpm typecheck && pnpm build` | **0 TypeScript errors** on a clean `.next`-free tree (`next typegen && tsc --noEmit`); clean Next.js 15 production build (`/` static prerendered) |
 | **CycloneDX 1.6 CBOM** | `npx -y @qorechain/qorescan scan --network testnet --solidity contracts/src --tls evm-testnet.qore.host:443 --name QoreDark --out docs/cbom.json` | Valid CycloneDX 1.6 JSON (`docs/cbom.json`) inventorying **21** cryptographic components across live `qorechain-diana`, TLS 1.3 (`X25519MLKEM768`), and Solidity (`ML-DSA-87`, `Keccak-256`) |

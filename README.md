@@ -65,6 +65,7 @@ sequenceDiagram
    - Enforces `minBlockInterval` (`1..1000` blocks) between releases, sends proceeds directly to a fresh `takerStealthRecipient` and a Maker-authorized `makerStealthRecipient` (`setMakerStealthRecipient`), allows **permissionless** `releaseTranche(escrowId)` cranking so neither party can grief mid-schedule, and uses a bounded `30,000`-gas native `QOR` transfer fallback (`TrancheFallbackCredited`) if a stealth address reverts.
 3. **Dual-`ML-DSA-87` Netted Epoch Clearing (`settleNettedEpoch`):**
    - Offsets `2..64` bidirectional fills between `partyA` and `partyB` into at most `16` net token transfers (`NetDelta[]`), co-signed over `nettedBatchHash(batch)` via `ML-DSA-87` by both parties (`_verifyBoundMlDsa87`).
+   - Commits to `ConsumedQuoteRef[]` (`{ maker, nonce, inventoryGroupId }`) inside `NETTED_BATCH_TYPEHASH` and atomically marks every constituent quote's `usedNonces` and `groupConsumed` on-chain so settled fills cannot be replayed or slashed post-netting.
    - Individual fill prices, timestamps, and sizes stay inside the Auditor-encrypted bundle while `settleNettedEpoch` settles only the net delta on-chain.
 
 ### 2. Non-Griefable Maker Bond Slashing & Anti-Sybil Defenses
@@ -167,7 +168,7 @@ cd ..
 # TypeScript packages & apps (Vitest offline suite + TypeScript + Next.js production build)
 pnpm typecheck
 pnpm build
-pnpm -r test                              # 34 deterministic offline tests (skips live RPC probe)
+pnpm -r test                              # 37 deterministic offline tests (skips live RPC probe)
 
 # Optional live Chain 9800 RPC + PQC precompile (0x...0a01 / 0x...0a02) probe:
 QORE_LIVE_PROBE=1 pnpm --filter @qoredark/shared test
@@ -210,6 +211,8 @@ pnpm --filter @qoredark/relay seed:testnet
 ```
 
 > **Maker Gas & Deposit Funding Requirement:** `seed:testnet` submits `registerDeskPqcKey`, `depositNative` (`1 QOR` when funded > `1.5 QOR`), `postMakerBondNative` (`0.5 QOR`), and ERC-20 `approve`/`deposit`/`postMakerBond` transactions directly from the 3 Maker desk accounts (`Atlas`: `0x05b98DeeC47485aD582e9326aBFB4366F2d3a222`, `Bastion`: `0x03214b3600bC44795d1080b750b3Dab5B2442CDF`, `Vanguard`: `0xb87C8808caF7Df4d9EC26f888D48036041412625`). Before broadcasting, either fund those 3 deterministic Maker addresses with testnet `QOR` (and optional `fUSD`/`fETH`/`fBTC`) or override them with your own funded private keys via `ATLAS_PRIVATE_KEY`, `BASTION_PRIVATE_KEY`, and `VANGUARD_PRIVATE_KEY`.
+>
+> **Open Room `0` vs. Institutional RWA Room `1` (`0x...0a02` Prerequisite):** The web terminal defaults to **Open Room `0`**, which works immediately on Chain `9800` after `seed:testnet` binds Maker keys via `registerDeskPqcKey`. **Institutional RWA Room `1`** enforces strict on-chain `pqcKeyStatus` (`0x...0a02`) checks on both counterparties, so any Maker or Taker settling live in Room `1` must also have its `ML-DSA-87` key registered at the Cosmos layer (`MsgRegisterPQCKeyV2`, e.g., via QoreX wallet) and be allowlisted in Room `1`.
 
 Then start the relay & frontend against your live deployment:
 
