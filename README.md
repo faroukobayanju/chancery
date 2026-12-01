@@ -1,11 +1,11 @@
-# QoreDark — Post-Quantum Dark RFQ & Sealed OTC Desk
+# SealDesk — Post-Quantum Sealed OTC Desk
 
-![QoreDark — Post-Quantum Dark RFQ & Sealed OTC Desk](docs/cover.png)
+![SealDesk — Post-Quantum Sealed OTC Desk](docs/cover.png)
 
 > **Build Before Q-Day (`Encrypted Apps` Track)** · Built natively for **QoreChain Diana Testnet (EVM Chain `9800`)**
-> Post-quantum bilateral OTC liquidity using **`ML-KEM-1024` + `X25519` (`@qorechain/qoreseal`)**, **`ML-DSA-87` (`@qorechain/qoresign`)**, and QoreChain's native EVM precompiles **`pqcVerify` (`0x...0a01`)** & **`pqcKeyStatus` (`0x...0a02`)**.
+> Post-quantum bilateral OTC liquidity using **`ML-KEM-1024` + `X25519` (`@qorechain/qoreseal`)**, **`ML-DSA-87` (`@qorechain/qoresign`)**, and QoreChain's native EVM precompiles **`pqcVerify` (`0x...0a01`)** & **`pqcKeyStatus` (`0x...0a02`)**. *(On-chain settlement contract `QoreDarkDesk` deployed live at `0xeEB70eda747159DC88dDF5698DD7E6F098469540`.)*
 
-QoreDark lets QoreChain validators, DAO treasuries, grant recipients, and regulated RWA issuers execute large block trades (`QOR`, `fUSD`, `fETH`, `fBTC`, and ERC-3643/RWA assets) without pre-trade intent leakage, MEV sandwiching, or plaintext Telegram/Discord desk shading. RFQs travel inside multi-recipient post-quantum sealed envelopes, competing Maker quotes stay **cryptographically blind to rival desks and permanently hidden against Harvest-Now-Decrypt-Later (HNDL) attacks**, winning trades settle atomically inside an internal vault or across time-spaced stealth tranches / netted epochs, and an Auditor-only Best-Execution Bundle hashes directly on-chain.
+**SealDesk** lets QoreChain validators, DAO treasuries, grant recipients, and regulated RWA issuers execute large block trades (`QOR`, `fUSD`, `fETH`, `fBTC`, and ERC-3643/RWA assets) without pre-trade intent leakage, MEV sandwiching, or plaintext Telegram/Discord desk shading. RFQs travel inside multi-recipient post-quantum sealed envelopes, competing Maker quotes stay **cryptographically blind to rival desks and permanently hidden against Harvest-Now-Decrypt-Later (HNDL) attacks**, winning trades settle atomically inside an internal vault or across time-spaced stealth tranches / netted epochs, and an Auditor-only Best-Execution Bundle hashes directly on-chain.
 
 ---
 
