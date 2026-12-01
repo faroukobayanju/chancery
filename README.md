@@ -99,6 +99,7 @@ sequenceDiagram
 | **EVM JSON-RPC / WS** | `https://evm-testnet.qore.host` / `wss://evm-ws-testnet.qore.host` |
 | **Tendermint RPC / REST** | `https://rpc-testnet.qore.host` / `https://api-testnet.qore.host` |
 | **Block Explorer** | `https://explore.qore.network` |
+| **Live `QoreDarkDesk` (Chain `9800`)** | [`0xeEB70eda747159DC88dDF5698DD7E6F098469540`](https://explore.qore.network/address/0xeEB70eda747159DC88dDF5698DD7E6F098469540) (Block `11091241`, deploy tx `0xfeffa2...3b75b`) |
 | **Precompile: `pqcVerify`** | `0x0000000000000000000000000000000000000a01` (selector `0xf52bde0a`, `(bytes pubkey, bytes signature, bytes message) -> bool`) |
 | **Precompile: `pqcKeyStatus`** | `0x0000000000000000000000000000000000000a02` (selector `0x850dfe51`, `(address) -> (bool registered, uint8 algorithmId, bytes pubkey, bool possessionProven)`) |
 | **Native `QOR` Sentinel** | `0x0000000000000000000000000000000000000000` (`18` decimals on EVM; `uqor` on Cosmos) |
@@ -119,7 +120,7 @@ Verified directly via `pnpm --filter @qoredark/relay seed:testnet`:
 | **Bastion Block Desk** | `22 bps`, Rooms `[0, 1]`, `$10–$5M` | `0x03214b3600bC44795d1080b750b3Dab5B2442CDF` | `0x83f8112b5991b5cbbc883968d146805e3dc4ea14c741a7b6a47dcdd5bbb5b36b` | `0x2264974f686352b987bf2d4c9c85d68bfb20b00db0001cc1663dfca6b940c5af` |
 | **Vanguard RWA Desk** | `18 bps`, Rooms `[1, 0]`, `$10–$1M` | `0xb87C8808caF7Df4d9EC26f888D48036041412625` | `0xd9d0e74fb981d73780e8a81cb92c04c25e424357b6281f7262ab5d6f3798df4d` | `0x3dff439e4cbe64155a2b1ec4cdfab5604ffc4f23796924592af6857c22c30600` |
 
-> **Deployment Note:** `contracts/script/DeployQoreDark.s.sol` has been verified via Foundry RPC simulation against `https://evm-testnet.qore.host` (Chain `9800`). Live `--broadcast` and `seed-testnet.ts` execution take any funded `DEPLOYER_PRIVATE_KEY` (`qor1...` / `0x...`) without modifying code. When `NEXT_PUBLIC_DESK_ADDRESS` is not yet deployed, `apps/web` runs real `@qorechain/qoreseal` + `@qorechain/qoresign` cryptography end-to-end while querying live Chain `9800` `pqcKeyStatus` (`0x...0a02`).
+> **Live Chain `9800` Deployment:** `QoreDarkDesk` is deployed live on `qorechain-diana` (Chain `9800`) at **`0xeEB70eda747159DC88dDF5698DD7E6F098469540`** (Block `11091241`, deployer `0x814D1ca4467B747e1b0e46293d107689F0646960` / `qor1s9x3efzx0d68uxcwgc5n6yrk38cxg6tqky06h3`, Institutional RWA Room #1 initialized in tx `0x6ed6399ee0e627346f046275d2b4d9e3bc867caf847d8fa31acc81f36c31d4e9`). Re-deploying or re-seeding takes any funded `DEPLOYER_PRIVATE_KEY` (`pnpm --filter @qoredark/relay open-evm-window` opens the PQC EVM authorisation window when needed).
 >
 > **Cryptographic Inventory (CBOM):** [`docs/cbom.json`](docs/cbom.json) contains the real CycloneDX 1.6 CBOM generated via `@qorechain/qorescan` against live `qorechain-diana`, `evm-testnet.qore.host:443` TLS, and `contracts/src/`.
 
