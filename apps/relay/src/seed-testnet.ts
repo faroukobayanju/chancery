@@ -204,7 +204,7 @@ async function ensureMakerPqcAndEvmWindow(
       publicKey: unified.pqc.publicKey,
       algorithmId: 1,
       ecdsaPubkey: hexToBytes(unified.publicKey as Hex),
-      keyType: 'eth_secp256k1',
+      keyType: 'hybrid',
       proofOfPossession: pop,
     });
     const gasLimit = 350_000;
