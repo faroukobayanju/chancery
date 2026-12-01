@@ -110,7 +110,39 @@ import {
   type MakerNettingCosignState,
   type StagedNettedBatchState,
 } from '../components/NettingDrawer';
-import { Cpu, GitMerge, Lock, Radio, RefreshCw, Shield, Sparkles } from 'lucide-react';
+import { GitMerge, KeyRound, Radio, RefreshCw, ShieldCheck } from 'lucide-react';
+
+function SealDeskMark() {
+  return (
+    <svg
+      width="28"
+      height="28"
+      viewBox="0 0 28 28"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect
+        x="2.75"
+        y="2.75"
+        width="22.5"
+        height="22.5"
+        rx="6"
+        fill="#0F172A"
+        stroke="#243247"
+        strokeWidth="1.5"
+      />
+      <circle cx="14" cy="14" r="7.25" stroke="#F1F5F9" strokeWidth="1.5" />
+      <circle cx="14" cy="14" r="3.25" stroke="#FF4D1C" strokeWidth="1.5" />
+      <path
+        d="M14 4.5V6.75M14 21.25V23.5M4.5 14H6.75M21.25 14H23.5"
+        stroke="#FF4D1C"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 const QOREX_SIGNER_UNAVAILABLE_MSG =
   'QoreX signer unavailable — switch wallet to QoreChain Diana (Chain 9800) and wait for signer.';
@@ -2304,94 +2336,89 @@ export default function HomePage() {
   const effectiveProtocolFeeBps = sessionMode === 'qorex' && hasLiveDesk ? protocolFeeBps : 0;
 
   return (
-    <div className="min-h-screen bg-[#070B12] text-[#E6EDF7]">
-      {/* Institutional PQC Status Header */}
-      <header className="sticky top-0 z-30 border-b border-[#1E2A40] bg-[#070B12]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Left: Brand + PQC Hardware Telemetry Badges */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded border border-emerald-500/40 bg-emerald-500/10">
-                <Lock className="h-4 w-4 text-emerald-400" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-sm font-bold tracking-[0.18em] text-[#E6EDF7]">
-                    QOREDARK
-                  </span>
-                  <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                    PQC DARK OTC
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#8899B4]">
-                  Post-Quantum Dark RFQ &amp; Atomic DvP
-                </p>
-              </div>
-            </div>
-
-            <div className="hidden h-6 w-px bg-[#1E2A40] lg:block" />
-
-            {/* Live PQC Telemetry Pills */}
-            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-              <span className="inline-flex items-center gap-1 rounded border border-[#1E2A40] bg-[#0F1623] px-2 py-1 text-emerald-300">
-                <Shield className="h-3 w-3" />
-                ML-KEM-1024
-              </span>
-              <span className="inline-flex items-center gap-1 rounded border border-[#1E2A40] bg-[#0F1623] px-2 py-1 text-cyan-300">
-                <Cpu className="h-3 w-3" />
-                ML-DSA-87
-              </span>
-              <span className="rounded border border-[#1E2A40] bg-[#0F1623] px-2 py-1 text-[#8899B4]">
-                pqcVerify <strong className="text-[#E6EDF7]">0x0A01</strong>
-              </span>
-              <span className="rounded border border-[#1E2A40] bg-[#0F1623] px-2 py-1 text-[#8899B4]">
-                pqcKeyStatus <strong className="text-[#E6EDF7]">0x0A02</strong>
-              </span>
-              <span className="rounded border border-[#1E2A40] bg-[#0F1623] px-2 py-1 text-emerald-300">
-                Chain 9800 (Diana)
-              </span>
-            </div>
+    <div className="min-h-screen bg-[#0C0D0D] text-[#F1F5F9]">
+      {/* 56px Single-Row Institutional Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-[#243247] bg-[#0C0D0D]/95 backdrop-blur-md">
+        <div className="mx-auto flex min-h-[56px] max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
+          {/* Left: SealDesk Geometric Mark + Wordmark + Chain 9800 Status */}
+          <div className="flex items-center gap-2.5">
+            <SealDeskMark />
+            <span className="font-display text-[15px] font-semibold tracking-[-0.025em] text-[#F1F5F9]">
+              SealDesk
+            </span>
+            <span className="text-xs text-[#475569]" aria-hidden="true">
+              /
+            </span>
+            <span
+              title={
+                relayMode === 'live'
+                  ? 'Live Relay connected on QoreChain Diana (Chain 9800)'
+                  : 'Local PQC Sandbox active on QoreChain Diana (Chain 9800)'
+              }
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#CBD5E1]"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  relayMode === 'live' ? 'bg-[#34D399]' : 'bg-[#FFB347]'
+                }`}
+              />
+              <span>Chain</span>
+              <span className="font-mono tabular-nums text-[#F1F5F9]">9800</span>
+            </span>
           </div>
 
-          {/* Right: Relay Transport Badge + Demo Session + QoreX RainbowKit */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Center: Segmented Room Switcher */}
+          <div
+            role="group"
+            aria-label="Trading Room"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#243247] bg-[#0F172A] p-1"
+          >
             <button
               type="button"
-              onClick={() => setIsNettingDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded border border-purple-500/40 bg-purple-500/10 px-2.5 py-1.5 font-mono text-[11px] text-purple-200 transition hover:bg-purple-500/20"
-            >
-              <GitMerge className="h-3 w-3 text-purple-300" />
-              Netting Batch ({nettingQueue.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void connectToRelay()}
-              title="Check / reconnect blind relay"
-              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-mono text-[11px] transition ${
-                relayMode === 'live'
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                  : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20'
+              onClick={() => setRoomId(0n)}
+              aria-pressed={roomId === 0n}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors ${
+                roomId === 0n
+                  ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
+                  : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
               }`}
             >
-              <Radio className="h-3 w-3" />
-              {relayMode === 'live'
-                ? `LIVE RELAY (${makers.length} Desks)`
-                : `LOCAL PQC SANDBOX (${makers.length} Desks)`}
-              <RefreshCw className="ml-0.5 h-3 w-3 opacity-70" />
+              Open Room 0
             </button>
+            <button
+              type="button"
+              onClick={() => setRoomId(1n)}
+              aria-pressed={roomId === 1n}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors ${
+                roomId === 1n
+                  ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
+                  : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
+              }`}
+            >
+              <ShieldCheck
+                className={`h-3.5 w-3.5 ${roomId === 1n ? 'text-[#1C9BB8]' : 'text-[#94A3B8]'}`}
+                strokeWidth={1.5}
+              />
+              <span>RWA Room 1</span>
+              <span className="rounded bg-[#0C0D0D] px-1.5 py-0.5 font-mono text-xs text-[#1C9BB8]">
+                0x0A02
+              </span>
+            </button>
+          </div>
 
+          {/* Right: Demo Taker Pill + RainbowKit ConnectButton */}
+          <div className="flex flex-wrap items-center gap-2.5">
             {sessionMode !== 'qorex' && (
               <button
                 type="button"
                 onClick={() => setDemoEnabled((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
                   demoEnabled
-                    ? 'border border-sky-500/50 bg-sky-500/20 text-sky-200'
-                    : 'bg-emerald-500 text-[#070B12] hover:bg-emerald-400'
+                    ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
+                    : 'border-[#475569] bg-[#162033] text-[#F1F5F9] hover:border-[#64748B] hover:bg-[#1E2B42]'
                 }`}
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <KeyRound className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.5} />
                 {demoEnabled ? 'Demo Taker Active' : '1-Click Demo Taker'}
               </button>
             )}
@@ -2405,11 +2432,57 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Main Institutional Trading Grid */}
-      <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6">
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-          {/* Left Column: DarkVault & PQC Identity */}
-          <div className="xl:col-span-4">
+      {/* Main Institutional Trading Workspace */}
+      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+        {/* Workspace Title & Operational Controls */}
+        <div className="mb-6 flex flex-col gap-3 border-b border-[#243247] pb-5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h1 className="font-display text-xl font-semibold tracking-[-0.025em] text-[#F1F5F9]">
+              Post-Quantum Sealed OTC Desk
+            </h1>
+            <p className="mt-1 max-w-[68ch] text-xs leading-relaxed text-[#94A3B8]">
+              Bilateral dark RFQs sealed via ML-KEM-1024 + X25519 with ML-DSA-87 firm quote
+              verification (<code className="font-mono text-[#CBD5E1]">0x0A01</code> /{' '}
+              <code className="font-mono text-[#CBD5E1]">0x0A02</code>) on QoreChain Diana.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void connectToRelay()}
+              title="Check or reconnect blind relay"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#475569] bg-[#162033] px-3.5 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B] hover:bg-[#1E2B42]"
+            >
+              <Radio
+                className={`h-4 w-4 ${relayMode === 'live' ? 'text-[#34D399]' : 'text-[#FFB347]'}`}
+                strokeWidth={1.5}
+              />
+              <span>
+                {relayMode === 'live'
+                  ? `Live Relay (${makers.length} Desks)`
+                  : `Local PQC Sandbox (${makers.length} Desks)`}
+              </span>
+              <RefreshCw className="h-3.5 w-3.5 text-[#94A3B8]" strokeWidth={1.5} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsNettingDrawerOpen(true)}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#475569] bg-[#162033] px-3.5 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B] hover:bg-[#1E2B42]"
+            >
+              <GitMerge className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.5} />
+              <span>Netting Batch</span>
+              <span className="rounded-md bg-[#0C0D0D] px-2 py-0.5 font-mono text-xs tabular-nums text-[#F1F5F9]">
+                {nettingQueue.length}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+          {/* Left Column: Vault & PQC Identity */}
+          <div className="lg:col-span-4">
             <VaultPanel
               sessionMode={sessionMode}
               activeAddress={activeAddress}
@@ -2428,7 +2501,7 @@ export default function HomePage() {
           </div>
 
           {/* Right Column: RFQ Desk + 3-Perspective Inspector */}
-          <div className="flex flex-col gap-5 xl:col-span-8">
+          <div className="flex flex-col gap-6 lg:col-span-8">
             <RfqDesk
               sessionMode={sessionMode}
               activeAddress={activeAddress}
@@ -2489,15 +2562,15 @@ export default function HomePage() {
       </main>
 
       {/* Honest Cryptographic Boundary Footer */}
-      <footer className="mt-6 border-t border-[#1E2A40] bg-[#0B0F17] py-3">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 text-[11px] text-[#586984] sm:px-6">
+      <footer className="mt-8 border-t border-[#243247] bg-[#0C0D0D] py-4">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-4 text-xs leading-relaxed text-[#94A3B8] lg:flex-row lg:items-center lg:justify-between sm:px-6 lg:px-8">
           <span>
-            <strong className="text-[#8899B4]">Honest Threat Model:</strong> RFQs &amp; losing
-            quotes stay ML-KEM-1024 + X25519 encrypted off-chain; winning fills settle atomically via
-            ML-DSA-87 (<code className="text-[#8899B4]">0x0A01</code>) with net deltas observable on
-            Chain 9800 EVM.
+            <strong className="font-semibold text-[#CBD5E1]">Honest Threat Model:</strong> RFQs and
+            losing quotes stay ML-KEM-1024 + X25519 encrypted off-chain; winning fills settle
+            atomically via ML-DSA-87 (<code className="font-mono text-[#CBD5E1]">0x0A01</code>) with
+            net deltas observable on Chain 9800 EVM.
           </span>
-          <span className="font-mono text-[10px]">
+          <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-[#CBD5E1]">
             Desk {shortHex(DEFAULT_DESK_ADDRESS, 6, 4)} · Auditor KEM{' '}
             {shortHex(auditorIdentity.kemKeyHash, 6, 4)}
           </span>

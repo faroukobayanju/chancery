@@ -5,16 +5,15 @@ import { formatUnits, parseUnits, type Address, type Hex } from 'viem';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
-  Copy,
   Check,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
-  ExternalLink,
   KeyRound,
   RefreshCw,
-  ShieldCheck,
   ShieldAlert,
-  Sparkles,
+  ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import type { TokenSymbol } from '@qoredark/shared';
@@ -140,7 +139,7 @@ export function VaultPanel({
       const txHash = await onDeposit(depositSymbol, parsed);
       setActionFeedback({
         kind: 'success',
-        message: `Deposited ${depositAmount} ${depositSymbol} into DarkVault.`,
+        message: `Deposited ${depositAmount} ${depositSymbol} into SealDesk Vault.`,
         txHash,
       });
     } catch (err) {
@@ -196,115 +195,115 @@ export function VaultPanel({
   };
 
   return (
-    <aside className="flex flex-col gap-4">
-      {/* Identity & PQC Precompile Status Card */}
-      <section className="rounded-lg border border-[#1E2A40] bg-[#0F1623] p-4 shadow-lg">
-        <div className="flex items-center justify-between border-b border-[#1E2A40] pb-3">
+    <aside className="divide-y divide-[#243247] rounded-xl border border-[#243247] bg-[#0F172A]">
+      {/* Identity & PQC Precompile Status */}
+      <section className="p-5">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Wallet className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E6EDF7]">
-              DarkVault &amp; PQC Identity
+            <Wallet className="h-4 w-4 text-[#1C9BB8]" strokeWidth={1.5} />
+            <h2 className="font-sans text-[15px] font-semibold tracking-[-0.015em] text-[#F1F5F9]">
+              Vault &amp; PQC Identity
             </h2>
           </div>
           <button
             type="button"
             onClick={onRefresh}
             disabled={isBusy}
-            title="Refresh balances & live 0x0A02 precompile"
-            className="inline-flex items-center gap-1 rounded border border-[#1E2A40] bg-[#0B0F17] px-2 py-1 text-[11px] font-mono text-[#8899B4] hover:border-[#2C3D5B] hover:text-[#E6EDF7] disabled:opacity-50"
+            title="Refresh balances and live 0x0A02 precompile status"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#243247] bg-[#162033] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#475569] hover:text-[#F1F5F9] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <RefreshCw className={`h-3 w-3 ${isBusy ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isBusy ? 'animate-spin' : ''}`} strokeWidth={1.5} />
             Sync
           </button>
         </div>
 
         {sessionMode === 'disconnected' || !activeAddress ? (
-          <div className="mt-4 rounded border border-dashed border-[#2C3D5B] bg-[#0B0F17] p-4 text-center">
-            <p className="text-xs text-[#8899B4]">
-              Connect QoreX on Chain 9800 or launch an instant deterministic ML-KEM-1024 +
-              ML-DSA-87 demo session with zero testnet tokens required.
+          <div className="mt-4 rounded-lg bg-[#162033] p-4">
+            <p className="text-xs leading-relaxed text-[#CBD5E1]">
+              Connect QoreX on Chain 9800 or launch a deterministic ML-KEM-1024 + ML-DSA-87 demo
+              session with zero testnet tokens required.
             </p>
             <button
               type="button"
               onClick={onStartDemoSession}
-              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded bg-emerald-500 px-3 py-2 text-xs font-semibold text-[#070B12] transition hover:bg-emerald-400"
+              className="mt-3 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg bg-[#FF4D1C] px-4 py-2 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11]"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <KeyRound className="h-4 w-4" strokeWidth={1.5} />
               1-Click Demo Taker Session
             </button>
           </div>
         ) : (
-          <div className="mt-3 space-y-2.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#8899B4]">Session Mode</span>
+          <div className="mt-4 divide-y divide-[#243247] border-t border-[#243247] text-xs">
+            <div className="flex items-center justify-between gap-2 py-2.5">
+              <span className="text-[#94A3B8]">Session Mode</span>
               <span
-                className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-mono text-[11px] font-medium ${
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium ${
                   sessionMode === 'qorex'
-                    ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border border-sky-500/30 bg-sky-500/10 text-sky-300'
+                    ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
+                    : 'border-[#243247] bg-[#162033] text-[#F1F5F9]'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    sessionMode === 'qorex' ? 'bg-emerald-400' : 'bg-sky-400'
+                    sessionMode === 'qorex' ? 'bg-[#34D399]' : 'bg-[#1C9BB8]'
                   }`}
                 />
-                {sessionMode === 'qorex' ? 'QOREX WALLET (LIVE)' : 'DEMO TAKER SESSION'}
+                {sessionMode === 'qorex' ? 'QoreX Wallet (Live)' : 'Demo Taker Session'}
               </span>
             </div>
 
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#8899B4]">Taker Address</span>
+            <div className="flex items-center justify-between gap-2 py-2.5">
+              <span className="text-[#94A3B8]">Taker Address</span>
               <a
                 href={explorerAddressUrl(activeAddress)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[11px] text-[#E6EDF7] hover:text-emerald-300"
+                className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-[#F1F5F9] transition-colors hover:text-[#FF4D1C]"
               >
                 {shortHex(activeAddress, 6, 4)}
-                <ExternalLink className="h-3 w-3 text-[#586984]" />
+                <ExternalLink className="h-3.5 w-3.5 text-[#94A3B8]" strokeWidth={1.5} />
               </a>
             </div>
 
             {takerKemKeyHash && (
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#8899B4]">Taker ML-KEM Hash</span>
-                <span className="font-mono text-[11px] text-cyan-300">
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <span className="text-[#94A3B8]">Taker ML-KEM Hash</span>
+                <span className="font-mono text-xs tabular-nums text-[#1C9BB8]">
                   {shortHex(takerKemKeyHash, 6, 4)}
                 </span>
               </div>
             )}
 
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#8899B4]">pqcKeyStatus (0x0A02)</span>
+            <div className="flex items-center justify-between gap-2 py-2.5">
+              <span className="text-[#94A3B8]">Precompile 0x0A02</span>
               {pqcStatus?.registered ? (
-                <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
-                  <ShieldCheck className="h-3 w-3" />
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[#0F766E] bg-[#0B3D2E] px-2 py-0.5 font-mono text-xs text-[#34D399]">
+                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
                   Registered · alg {pqcStatus.algorithmId}
                 </span>
               ) : (
                 <span
                   title="Open Room 0 works without on-chain 0x0A02 registration; Institutional Room 1 requires 0x0A02."
-                  className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] text-amber-300"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#FFB347]/40 bg-[#261A08] px-2 py-0.5 font-mono text-xs text-[#FFB347]"
                 >
-                  <ShieldAlert className="h-3 w-3" />
+                  <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.5} />
                   Unregistered on 0x0A02
                 </span>
               )}
             </div>
 
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#8899B4]">QoreDarkDesk Vault</span>
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#8899B4]">
+            <div className="flex items-center justify-between gap-2 pt-2.5">
+              <span className="text-[#94A3B8]">QoreDarkDesk Contract</span>
+              <span className="inline-flex items-center gap-2 font-mono text-xs tabular-nums text-[#CBD5E1]">
                 {shortHex(deskAddress, 6, 4)}
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${
+                  className={`rounded-md border px-2 py-0.5 font-sans text-xs font-medium ${
                     hasLiveDesk
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-slate-800 text-slate-300'
+                      ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
+                      : 'border-[#243247] bg-[#162033] text-[#CBD5E1]'
                   }`}
                 >
-                  {hasLiveDesk ? 'ON-CHAIN' : 'SANDBOX'}
+                  {hasLiveDesk ? 'On-Chain' : 'Sandbox'}
                 </span>
               </span>
             </div>
@@ -312,32 +311,31 @@ export function VaultPanel({
         )}
       </section>
 
-      {/* Trustless On-Chain TakerStats */}
-      <section className="rounded-lg border border-[#1E2A40] bg-[#0F1623] p-4 shadow-lg">
-        <div className="flex items-center justify-between pb-2.5">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#8899B4]">
-            Trustless Track Record (On-Chain TakerStats)
-          </h3>
-          <span className="font-mono text-[10px] text-[#586984]">NO RELAY ORACLE</span>
+      {/* On-Chain TakerStats */}
+      <section className="p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-[#F1F5F9]">On-Chain Track Record</h3>
+          <span className="text-xs text-[#94A3B8]">Direct EVM state</span>
         </div>
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2.5">
-            <div className="text-[10px] uppercase tracking-wider text-[#586984]">Settled Fills</div>
-            <div className="mt-1 font-mono text-base font-semibold text-emerald-300 tabular-nums">
+
+        <div className="-mx-5 mt-3 grid grid-cols-3 divide-x divide-[#243247] border-t border-[#243247] bg-[#162033]">
+          <div className="px-4 py-3">
+            <div className="text-xs text-[#94A3B8]">Settled Fills</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#34D399]">
               {takerStats.settledFills.toString()}
             </div>
           </div>
-          <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2.5">
-            <div className="text-[10px] uppercase tracking-wider text-[#586984]">Aborts</div>
-            <div className="mt-1 font-mono text-base font-semibold text-[#E6EDF7] tabular-nums">
+          <div className="px-4 py-3">
+            <div className="text-xs text-[#94A3B8]">Aborts</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#F1F5F9]">
               {takerStats.trancheAborts.toString()}
             </div>
           </div>
-          <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2.5">
-            <div className="text-[10px] uppercase tracking-wider text-[#586984]">Notional Raw</div>
+          <div className="px-4 py-3">
+            <div className="text-xs text-[#94A3B8]">Notional Raw</div>
             <div
               title={takerStats.settledNotional.toLocaleString('en-US')}
-              className="mt-1 truncate font-mono text-xs font-semibold text-cyan-300 tabular-nums"
+              className="mt-1 truncate font-mono text-sm font-semibold tabular-nums text-[#1C9BB8]"
             >
               {formatRawNotional(takerStats.settledNotional)}
             </div>
@@ -345,37 +343,35 @@ export function VaultPanel({
         </div>
       </section>
 
-      {/* DarkVault Asset Balances */}
-      <section className="rounded-lg border border-[#1E2A40] bg-[#0F1623] p-4 shadow-lg">
-        <div className="mb-3 flex items-center justify-between border-b border-[#1E2A40] pb-2">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E6EDF7]">
-            Internal DarkVault Balances
-          </h3>
-          <span className="font-mono text-[10px] text-[#586984]">ZERO PER-FILL ERC20 LOGS</span>
+      {/* Internal Vault Balances & Deposit/Withdraw */}
+      <section className="p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-[#F1F5F9]">Internal Vault Balances</h3>
+          <span className="text-xs text-[#94A3B8]">Zero per-fill ERC20 logs</span>
         </div>
 
-        <div className="overflow-hidden rounded border border-[#1E2A40] bg-[#0B0F17]">
+        <div className="-mx-5 mt-3 overflow-x-auto border-y border-[#243247] bg-[#162033]">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#1E2A40] bg-[#0F1623]/70 text-[10px] uppercase tracking-wider text-[#586984]">
+            <thead className="border-b border-[#243247] bg-[#0C0D0D]/60 text-xs font-medium text-[#94A3B8]">
               <tr>
-                <th className="px-3 py-2">Asset</th>
-                <th className="px-3 py-2 text-right">Vault</th>
-                <th className="px-3 py-2 text-right">Wallet</th>
+                <th className="px-5 py-2.5 font-medium">Asset</th>
+                <th className="px-3 py-2.5 text-right font-medium">Vault</th>
+                <th className="px-5 py-2.5 text-right font-medium">Wallet</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1E2A40]/70 font-mono tabular-nums">
+            <tbody className="divide-y divide-[#243247] font-mono text-xs tabular-nums">
               {balances.map((row) => (
-                <tr key={row.symbol} className="hover:bg-[#141D2E]/50">
-                  <td className="px-3 py-2 font-semibold text-[#E6EDF7]">
+                <tr key={row.symbol} className="transition-colors hover:bg-[#1E2B42]/50">
+                  <td className="px-5 py-2.5 font-semibold text-[#F1F5F9]">
                     {row.symbol}
-                    <span className="ml-1.5 text-[10px] font-normal text-[#586984]">
+                    <span className="ml-1.5 font-sans text-xs font-normal text-[#94A3B8]">
                       {row.isNative ? 'native' : `${row.decimals}d`}
                     </span>
                   </td>
-                  <td className="px-3 py-2 text-right text-emerald-300">
+                  <td className="px-3 py-2.5 text-right text-[#34D399]">
                     {formatTokenAmount(row.vaultBalance, row.decimals, 4)}
                   </td>
-                  <td className="px-3 py-2 text-right text-[#8899B4]">
+                  <td className="px-5 py-2.5 text-right text-[#CBD5E1]">
                     {formatTokenAmount(row.walletBalance, row.decimals, 4)}
                   </td>
                 </tr>
@@ -385,18 +381,18 @@ export function VaultPanel({
         </div>
 
         {/* Deposit Form */}
-        <form onSubmit={handleDepositSubmit} className="mt-4 space-y-2 border-t border-[#1E2A40] pt-3">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#8899B4]">
-              <ArrowDownToLine className="h-3.5 w-3.5 text-emerald-400" />
+        <form onSubmit={handleDepositSubmit} className="mt-5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
+              <ArrowDownToLine className="h-4 w-4 text-[#1C9BB8]" strokeWidth={1.5} />
               Deposit to Vault
             </span>
             <button
               type="button"
               onClick={handleQuickMaxDeposit}
-              className="font-mono text-[10px] text-cyan-400 hover:text-cyan-300"
+              className="min-h-[32px] px-1.5 font-mono text-xs font-medium text-[#1C9BB8] transition-colors hover:text-[#F1F5F9]"
             >
-              MAX WALLET
+              Max Wallet
             </button>
           </div>
           <div className="flex gap-2">
@@ -404,7 +400,7 @@ export function VaultPanel({
               aria-label="Deposit Asset"
               value={depositSymbol}
               onChange={(e) => setDepositSymbol(e.target.value as TokenSymbol)}
-              className="w-24 rounded border border-[#1E2A40] bg-[#0B0F17] px-2 py-1.5 font-mono text-xs text-[#E6EDF7] focus:border-emerald-500 focus:outline-none"
+              className="min-h-[40px] w-24 rounded-lg border border-[#243247] bg-[#162033] px-2.5 py-2 font-mono text-xs text-[#F1F5F9] focus:border-[#475569] focus:outline-none"
             >
               {TOKEN_LIST.map((t) => (
                 <option key={t.symbol} value={t.symbol}>
@@ -417,12 +413,12 @@ export function VaultPanel({
               value={depositAmount}
               onChange={(e) => setDepositAmount(e.target.value)}
               placeholder="Amount"
-              className="min-w-0 flex-1 rounded border border-[#1E2A40] bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF7] tabular-nums focus:border-emerald-500 focus:outline-none"
+              className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#243247] bg-[#162033] px-3 py-2 font-mono text-xs text-[#F1F5F9] tabular-nums placeholder:text-[#94A3B8] focus:border-[#475569] focus:outline-none"
             />
             <button
               type="submit"
               disabled={isBusy || !activeAddress}
-              className="rounded bg-emerald-500/90 px-3 py-1.5 text-xs font-semibold text-[#070B12] transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-[#FF4D1C] px-4 py-2 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#243247] disabled:bg-[#162033] disabled:text-[#94A3B8]"
             >
               Deposit
             </button>
@@ -432,19 +428,19 @@ export function VaultPanel({
         {/* Withdraw to Custom Stealth Recipient Form */}
         <form
           onSubmit={handleWithdrawSubmit}
-          className="mt-4 space-y-2 border-t border-[#1E2A40] pt-3"
+          className="mt-5 space-y-2.5 border-t border-[#243247] pt-4"
         >
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#8899B4]">
-              <ArrowUpFromLine className="h-3.5 w-3.5 text-cyan-400" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
+              <ArrowUpFromLine className="h-4 w-4 text-[#1C9BB8]" strokeWidth={1.5} />
               Withdraw to Stealth Recipient
             </span>
             <button
               type="button"
               onClick={handleQuickMaxWithdraw}
-              className="font-mono text-[10px] text-cyan-400 hover:text-cyan-300"
+              className="min-h-[32px] px-1.5 font-mono text-xs font-medium text-[#1C9BB8] transition-colors hover:text-[#F1F5F9]"
             >
-              MAX VAULT
+              Max Vault
             </button>
           </div>
 
@@ -453,7 +449,7 @@ export function VaultPanel({
               aria-label="Withdraw Asset"
               value={withdrawSymbol}
               onChange={(e) => setWithdrawSymbol(e.target.value as TokenSymbol)}
-              className="w-24 rounded border border-[#1E2A40] bg-[#0B0F17] px-2 py-1.5 font-mono text-xs text-[#E6EDF7] focus:border-cyan-500 focus:outline-none"
+              className="min-h-[40px] w-24 rounded-lg border border-[#243247] bg-[#162033] px-2.5 py-2 font-mono text-xs text-[#F1F5F9] focus:border-[#475569] focus:outline-none"
             >
               {TOKEN_LIST.map((t) => (
                 <option key={t.symbol} value={t.symbol}>
@@ -466,11 +462,11 @@ export function VaultPanel({
               value={withdrawAmount}
               onChange={(e) => setWithdrawAmount(e.target.value)}
               placeholder="Amount"
-              className="min-w-0 flex-1 rounded border border-[#1E2A40] bg-[#0B0F17] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF7] tabular-nums focus:border-cyan-500 focus:outline-none"
+              className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#243247] bg-[#162033] px-3 py-2 font-mono text-xs text-[#F1F5F9] tabular-nums placeholder:text-[#94A3B8] focus:border-[#475569] focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <input
               type="text"
               value={stealthRecipient}
@@ -481,15 +477,15 @@ export function VaultPanel({
                 setCopiedStealthKey(false);
               }}
               placeholder="0x... Custom Stealth Exit Address"
-              className="min-w-0 flex-1 rounded border border-[#1E2A40] bg-[#0B0F17] px-2.5 py-1.5 font-mono text-[11px] text-[#E6EDF7] placeholder:text-[#586984] focus:border-cyan-500 focus:outline-none"
+              className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#243247] bg-[#162033] px-3 py-2 font-mono text-xs text-[#F1F5F9] placeholder:text-[#94A3B8] focus:border-[#475569] focus:outline-none"
             />
             <button
               type="button"
               onClick={handleGenerateStealth}
               title="Generate fresh single-use stealth exit address"
-              className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-1.5 font-mono text-[11px] text-cyan-300 hover:bg-cyan-500/20"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#475569] bg-[#162033] px-3 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B] hover:bg-[#1E2B42]"
             >
-              <KeyRound className="h-3 w-3" />
+              <KeyRound className="h-4 w-4 text-[#FFB347]" strokeWidth={1.5} />
               Fresh
             </button>
             {stealthRecipient && (
@@ -497,31 +493,38 @@ export function VaultPanel({
                 type="button"
                 onClick={handleCopyStealth}
                 title="Copy stealth address"
-                className="rounded border border-[#1E2A40] bg-[#0B0F17] p-1.5 text-[#8899B4] hover:text-[#E6EDF7]"
+                aria-label="Copy stealth address"
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#243247] bg-[#162033] text-[#CBD5E1] transition-colors hover:border-[#475569] hover:text-[#F1F5F9]"
               >
-                {copiedStealth ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedStealth ? (
+                  <Check className="h-4 w-4 text-[#34D399]" strokeWidth={1.5} />
+                ) : (
+                  <Copy className="h-4 w-4" strokeWidth={1.5} />
+                )}
               </button>
             )}
           </div>
 
           {generatedStealthKey && (
-            <div className="space-y-1.5 rounded border border-amber-500/35 bg-amber-500/5 p-2.5 font-mono text-[10px] text-amber-200">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="text-cyan-200">Ephemeral Stealth Exit Key (RAM only)</span>
-                <div className="flex items-center gap-1">
+            <div className="space-y-2 rounded-lg border border-[#FFB347]/40 bg-[#261A08] p-3 text-xs text-[#FDE68A]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-[#FFB347]">
+                  Ephemeral Stealth Exit Key (RAM only)
+                </span>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setRevealStealthKey((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded border border-[#1E2A40] bg-[#0B0F17] px-2 py-0.5 text-[10px] text-[#E6EDF7] hover:border-cyan-500/40"
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[#FFB347]/40 bg-[#0C0D0D]/60 px-2.5 py-1 text-xs font-medium text-[#FDE68A] transition-colors hover:border-[#FFB347]"
                   >
                     {revealStealthKey ? (
                       <>
-                        <EyeOff className="h-3 w-3" />
+                        <EyeOff className="h-3.5 w-3.5" strokeWidth={1.5} />
                         Hide
                       </>
                     ) : (
                       <>
-                        <Eye className="h-3 w-3" />
+                        <Eye className="h-3.5 w-3.5" strokeWidth={1.5} />
                         Reveal Key
                       </>
                     )}
@@ -529,29 +532,29 @@ export function VaultPanel({
                   <button
                     type="button"
                     onClick={handleCopyStealthKey}
-                    className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-[#0B0F17] px-2 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/15"
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[#FFB347]/40 bg-[#0C0D0D]/60 px-2.5 py-1 text-xs font-medium text-[#FDE68A] transition-colors hover:border-[#FFB347]"
                   >
                     {copiedStealthKey ? (
                       <>
-                        <Check className="h-3 w-3 text-emerald-400" />
+                        <Check className="h-3.5 w-3.5 text-[#34D399]" strokeWidth={1.5} />
                         Copied
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3 w-3" />
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
                         Copy Key
                       </>
                     )}
                   </button>
                 </div>
               </div>
-              <div className="break-all rounded bg-[#070B12] px-2 py-1 text-[#E6EDF7]">
+              <div className="break-all rounded-md bg-[#0C0D0D]/80 px-2.5 py-2 font-mono text-xs text-[#F1F5F9]">
                 {revealStealthKey
                   ? generatedStealthKey
                   : `${generatedStealthKey.slice(0, 10)}${'•'.repeat(48)}${generatedStealthKey.slice(-6)}`}
               </div>
-              <p className="font-sans text-[10px] text-amber-300/90">
-                Save this private key before calling withdrawTo on Chain 9800 — it exists only in
+              <p className="leading-relaxed text-[#FDE68A]">
+                Save this private key before calling withdrawTo on Chain 9800. It exists only in
                 browser RAM and controls the withdrawn funds.
               </p>
             </div>
@@ -560,18 +563,18 @@ export function VaultPanel({
           <button
             type="submit"
             disabled={isBusy || !activeAddress}
-            className="w-full rounded border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex min-h-[40px] w-full items-center justify-center rounded-lg border border-[#475569] bg-[#162033] px-4 py-2 text-xs font-semibold text-[#F1F5F9] transition-colors hover:border-[#64748B] hover:bg-[#1E2B42] disabled:cursor-not-allowed disabled:border-[#243247] disabled:text-[#94A3B8]"
           >
-            Execute withdrawTo(Stealth Exit)
+            Execute withdrawTo (Stealth Exit)
           </button>
         </form>
 
         {actionFeedback && (
           <div
-            className={`mt-3 rounded border px-3 py-2 text-xs ${
+            className={`mt-4 rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed ${
               actionFeedback.kind === 'success'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                : 'border-red-500/40 bg-red-500/10 text-red-200'
+                ? 'border-[#0F766E] bg-[#0B3D2E] text-[#A7F3D0]'
+                : 'border-[#A10E0E] bg-[#3A0A0A] text-[#FF6B4A]'
             }`}
           >
             <p>{actionFeedback.message}</p>
@@ -580,10 +583,10 @@ export function VaultPanel({
                 href={explorerTxUrl(actionFeedback.txHash)}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-emerald-300 underline"
+                className="mt-1.5 inline-flex items-center gap-1 font-mono text-xs text-[#34D399] underline underline-offset-2"
               >
                 View on explore.qore.network ({shortHex(actionFeedback.txHash)})
-                <ExternalLink className="h-3 w-3" />
+                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
               </a>
             )}
           </div>

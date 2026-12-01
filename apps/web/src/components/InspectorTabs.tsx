@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import type { Hex } from 'viem';
 import {
   AlertOctagon,
+  Bug,
   CheckCircle2,
+  ExternalLink,
   EyeOff,
   FileCheck2,
   FileSearch,
@@ -12,8 +14,6 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  ExternalLink,
-  Bug,
 } from 'lucide-react';
 import {
   CHAIN_CONFIG,
@@ -149,53 +149,72 @@ export function InspectorTabs({
   const bestQuote = rankedQuotes[0] ?? null;
 
   return (
-    <section className="rounded-lg border border-[#1E2A40] bg-[#0F1623] p-4 shadow-lg">
-      {/* 3-Perspective Inspector Tabs Header */}
-      <div className="flex flex-col gap-3 border-b border-[#1E2A40] pb-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E6EDF7]">
+    <section className="rounded-xl border border-[#243247] bg-[#0F172A]">
+      {/* Header & Perspective Switcher */}
+      <div className="flex flex-col gap-3 border-b border-[#243247] p-5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <h2 className="font-sans text-[15px] font-semibold tracking-[-0.015em] text-[#F1F5F9]">
             3-Perspective Cryptographic Inspector
           </h2>
-          <p className="mt-0.5 text-[11px] text-[#8899B4]">
-            Live verification across Taker Desk, Rival Maker Wiretap, and Compliance Auditor views.
+          <p className="mt-1 max-w-[54ch] text-xs leading-relaxed text-[#94A3B8]">
+            Verify confidentiality across Taker Desk, Rival Wiretap, and Auditor views.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1 rounded-md border border-[#1E2A40] bg-[#0B0F17] p-1">
+        <div
+          role="tablist"
+          aria-label="Cryptographic Inspector Perspectives"
+          className="inline-flex shrink-0 flex-wrap gap-1 rounded-lg border border-[#243247] bg-[#0C0D0D] p-1 sm:flex-nowrap"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'taker'}
             onClick={() => setActiveTab('taker')}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
               activeTab === 'taker'
-                ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border border-transparent text-[#8899B4] hover:text-[#E6EDF7]'
+                ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
+                : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
             }`}
           >
-            <FileCheck2 className="h-3.5 w-3.5" />
+            <FileCheck2
+              className={`h-4 w-4 ${activeTab === 'taker' ? 'text-[#34D399]' : 'text-current'}`}
+              strokeWidth={1.5}
+            />
             Taker Desk
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'wiretap'}
             onClick={() => setActiveTab('wiretap')}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
               activeTab === 'wiretap'
-                ? 'border border-amber-500/40 bg-amber-500/15 text-amber-300'
-                : 'border border-transparent text-[#8899B4] hover:text-[#E6EDF7]'
+                ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
+                : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
             }`}
           >
-            <EyeOff className="h-3.5 w-3.5" />
-            Rival Maker / Wiretap ({wiretapEvents.length})
+            <EyeOff
+              className={`h-4 w-4 ${activeTab === 'wiretap' ? 'text-[#FFB347]' : 'text-current'}`}
+              strokeWidth={1.5}
+            />
+            Rival Wiretap ({wiretapEvents.length})
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'auditor'}
             onClick={() => setActiveTab('auditor')}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
               activeTab === 'auditor'
-                ? 'border border-cyan-500/40 bg-cyan-500/15 text-cyan-300'
-                : 'border border-transparent text-[#8899B4] hover:text-[#E6EDF7]'
+                ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
+                : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
             }`}
           >
-            <FileSearch className="h-3.5 w-3.5" />
+            <FileSearch
+              className={`h-4 w-4 ${activeTab === 'auditor' ? 'text-[#1C9BB8]' : 'text-current'}`}
+              strokeWidth={1.5}
+            />
             Compliance Auditor
           </button>
         </div>
@@ -203,12 +222,12 @@ export function InspectorTabs({
 
       {/* TAB 1: TAKER DESK */}
       {activeTab === 'taker' && (
-        <div className="mt-4 space-y-4">
+        <div className="space-y-4 p-5">
           {settledReceipt && (
-            <div className="rounded border border-emerald-500/35 bg-emerald-500/5 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/20 pb-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                  <ShieldCheck className="h-4 w-4" />
+            <div className="space-y-3 rounded-lg border border-[#0F766E] bg-[#0B3D2E] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#F1F5F9]">
+                  <ShieldCheck className="h-4 w-4 text-[#34D399]" strokeWidth={1.5} />
                   Winning Execution Receipt
                 </span>
                 {settledReceipt.txHash ? (
@@ -216,30 +235,30 @@ export function InspectorTabs({
                     href={explorerTxUrl(settledReceipt.txHash)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-300 underline"
+                    className="inline-flex items-center gap-1.5 font-mono text-xs text-[#34D399] underline underline-offset-2"
                   >
                     explore.qore.network/tx/{shortHex(settledReceipt.txHash, 5, 4)}
-                    <ExternalLink className="h-3 w-3" />
+                    <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </a>
                 ) : (
-                  <span className="rounded bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] text-sky-300">
-                    DEMO PQC RECEIPT (REAL ML-KEM + ML-DSA-87)
+                  <span className="rounded-md border border-[#0F766E] bg-[#07291E] px-2.5 py-0.5 font-mono text-xs text-[#A7F3D0]">
+                    Demo PQC Receipt (ML-KEM + ML-DSA-87)
                   </span>
                 )}
               </div>
 
-              <div className="mt-2.5 grid grid-cols-1 gap-2 font-mono text-[11px] sm:grid-cols-3">
-                <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2">
-                  <div className="text-[10px] text-[#586984]">Anchored tradeId</div>
-                  <div className="mt-0.5 truncate text-[#E6EDF7]">{settledReceipt.tradeId}</div>
+              <div className="grid grid-cols-1 divide-y divide-[#0F766E]/60 overflow-hidden rounded-lg border border-[#0F766E]/60 bg-[#07291E] font-mono text-xs sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                <div className="p-3">
+                  <div className="font-sans text-xs text-[#6EE7B7]">Anchored tradeId</div>
+                  <div className="mt-1 truncate text-[#F1F5F9]">{settledReceipt.tradeId}</div>
                 </div>
-                <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2">
-                  <div className="text-[10px] text-[#586984]">Winning quoteHash</div>
-                  <div className="mt-0.5 truncate text-[#E6EDF7]">{settledReceipt.quoteHash}</div>
+                <div className="p-3">
+                  <div className="font-sans text-xs text-[#6EE7B7]">Winning quoteHash</div>
+                  <div className="mt-1 truncate text-[#F1F5F9]">{settledReceipt.quoteHash}</div>
                 </div>
-                <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2">
-                  <div className="text-[10px] text-[#586984]">auditBundleHash (keccak256)</div>
-                  <div className="mt-0.5 truncate text-cyan-300">
+                <div className="p-3">
+                  <div className="font-sans text-xs text-[#6EE7B7]">auditBundleHash (keccak256)</div>
+                  <div className="mt-1 truncate text-[#A7F3D0]">
                     {settledReceipt.auditBundleHash}
                   </div>
                 </div>
@@ -248,24 +267,24 @@ export function InspectorTabs({
           )}
 
           {rankedQuotes.length === 0 ? (
-            <div className="rounded border border-dashed border-[#1E2A40] bg-[#0B0F17] p-6 text-center text-xs text-[#586984]">
-              No decrypted quotes in session yet. Broadcast an RFQ to compare quotes from live Maker
-              desks.
+            <div className="rounded-lg bg-[#162033] p-6 text-center text-xs text-[#94A3B8]">
+              No decrypted quotes in session yet. Broadcast a sealed RFQ to inspect ranked Maker
+              desks and cryptographic signatures.
             </div>
           ) : (
-            <div className="overflow-x-auto rounded border border-[#1E2A40] bg-[#0B0F17]">
+            <div className="-mx-5 overflow-x-auto border-y border-[#243247] bg-[#162033]">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#1E2A40] bg-[#0F1623]/70 text-[10px] uppercase tracking-wider text-[#586984]">
+                <thead className="border-b border-[#243247] bg-[#0C0D0D]/60 text-xs font-medium text-[#94A3B8]">
                   <tr>
-                    <th className="px-3 py-2">Rank</th>
-                    <th className="px-3 py-2">Desk</th>
-                    <th className="px-3 py-2 text-right">Effective Price</th>
-                    <th className="px-3 py-2 text-right">Delta vs #1</th>
-                    <th className="px-3 py-2 text-right">ML-DSA-87 Sig</th>
-                    <th className="px-3 py-2 text-right">Inv Group</th>
+                    <th className="px-5 py-2.5 font-medium">Rank</th>
+                    <th className="px-3.5 py-2.5 font-medium">Desk</th>
+                    <th className="px-3.5 py-2.5 text-right font-medium">Effective Price</th>
+                    <th className="px-3.5 py-2.5 text-right font-medium">Delta vs #1</th>
+                    <th className="px-3.5 py-2.5 text-right font-medium">ML-DSA-87 Sig</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Inv Group</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1E2A40]/70 font-mono tabular-nums">
+                <tbody className="divide-y divide-[#243247] font-mono text-xs tabular-nums">
                   {rankedQuotes.map((entry, idx) => {
                     const q = entry.verified.quote;
                     const makerCfg = getTokenByAddress(q.makerToken);
@@ -289,29 +308,29 @@ export function InspectorTabs({
                     }
 
                     return (
-                      <tr key={entry.id} className="hover:bg-[#141D2E]/50">
-                        <td className="px-3 py-2">
+                      <tr key={entry.id} className="transition-colors hover:bg-[#1E2B42]/50">
+                        <td className="px-3.5 py-2.5">
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-semibold ${
                               idx === 0
-                                ? 'bg-emerald-500 text-[#070B12]'
-                                : 'bg-[#141D2E] text-[#8899B4]'
+                                ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
+                                : 'border-[#243247] bg-[#0F172A] text-[#CBD5E1]'
                             }`}
                           >
                             #{idx + 1}
                           </span>
                         </td>
-                        <td className="px-3 py-2 font-sans font-medium text-[#E6EDF7]">
+                        <td className="px-3.5 py-2.5 font-sans font-medium text-[#F1F5F9]">
                           {entry.deskName}
                         </td>
-                        <td className="px-3 py-2 text-right text-emerald-300">
+                        <td className="px-3.5 py-2.5 text-right font-semibold text-[#34D399]">
                           {priceStr} {makerCfg?.symbol}/{takerCfg?.symbol}
                         </td>
-                        <td className="px-3 py-2 text-right text-[#8899B4]">{deltaBps}</td>
-                        <td className="px-3 py-2 text-right text-emerald-300">
+                        <td className="px-3.5 py-2.5 text-right text-[#CBD5E1]">{deltaBps}</td>
+                        <td className="px-3.5 py-2.5 text-right text-[#34D399]">
                           {entry.verified.makerSignature.length}B OK
                         </td>
-                        <td className="px-3 py-2 text-right text-cyan-300">
+                        <td className="px-3.5 py-2.5 text-right text-[#1C9BB8]">
                           #{q.inventoryGroupId.toString()}
                         </td>
                       </tr>
@@ -326,23 +345,23 @@ export function InspectorTabs({
 
       {/* TAB 2: RIVAL MAKER / WIRETAP */}
       {activeTab === 'wiretap' && (
-        <div className="mt-4 space-y-4">
-          <div className="flex flex-col gap-3 rounded border border-[#1E2A40] bg-[#0B0F17] p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-4 p-5">
+          <div className="flex flex-col gap-3 rounded-lg bg-[#162033] p-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <div className="text-xs font-semibold text-[#E6EDF7]">
+              <h3 className="text-xs font-semibold text-[#F1F5F9]">
                 Zero-Trust Relay Wiretap &amp; Rival Decryption Proof
-              </div>
-              <p className="mt-0.5 text-[11px] text-[#8899B4]">
-                Blind relay sees only QoreSeal ciphertexts. Attempt to open a Maker quote using a
-                rival Maker&apos;s ML-KEM-1024 secret key.
+              </h3>
+              <p className="mt-1 max-w-[65ch] text-xs leading-relaxed text-[#94A3B8]">
+                The blind relay observes only QoreSeal ciphertexts. Attempt to open a Maker quote
+                using a rival Maker&apos;s ML-KEM-1024 secret key.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Select Rival Maker Key"
                 value={rivalSeed}
                 onChange={(e) => setRivalSeed(e.target.value)}
-                className="rounded border border-[#1E2A40] bg-[#0F1623] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF7] focus:border-amber-500 focus:outline-none"
+                className="min-h-[40px] rounded-lg border border-[#243247] bg-[#0C0D0D] px-3 py-2 font-mono text-xs text-[#F1F5F9] focus:border-[#475569] focus:outline-none"
               >
                 {RIVAL_KEY_OPTIONS.map((opt) => (
                   <option key={opt.seed} value={opt.seed}>
@@ -354,9 +373,9 @@ export function InspectorTabs({
                 <button
                   type="button"
                   onClick={() => handleRivalDecrypt(latestQuoteWiretap)}
-                  className="inline-flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#FFB347]/40 bg-[#261A08] px-3.5 py-2 text-xs font-semibold text-[#FFB347] transition-colors hover:border-[#FFB347]"
                 >
-                  <Lock className="h-3.5 w-3.5" />
+                  <Lock className="h-4 w-4" strokeWidth={1.5} />
                   Attempt Decrypt as Rival Maker
                 </button>
               )}
@@ -365,73 +384,75 @@ export function InspectorTabs({
 
           {rivalProof && (
             <div
-              className={`rounded border p-3.5 ${
+              className={`rounded-lg border p-4 ${
                 !rivalProof.result.decrypted
-                  ? 'border-emerald-500/40 bg-emerald-500/10'
-                  : 'border-red-500/40 bg-red-500/10'
+                  ? 'border-[#0F766E] bg-[#0B3D2E] text-[#A7F3D0]'
+                  : 'border-[#A10E0E] bg-[#3A0A0A] text-[#FF6B4A]'
               }`}
             >
               <div className="flex items-center gap-2 text-xs font-semibold">
                 {!rivalProof.result.decrypted ? (
                   <>
-                    <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                    <span className="text-emerald-300">
-                      CRYPTOGRAPHIC BLINDNESS PROVEN — {rivalProof.rivalLabel} CANNOT DECRYPT
+                    <ShieldCheck className="h-4 w-4 text-[#34D399]" strokeWidth={1.5} />
+                    <span className="text-[#F1F5F9]">
+                      Cryptographic Blindness Proven: {rivalProof.rivalLabel} cannot decrypt
                     </span>
                   </>
                 ) : (
                   <>
-                    <ShieldAlert className="h-4 w-4 text-red-400" />
-                    <span className="text-red-300">Decrypted (Selected key was recipient)</span>
+                    <ShieldAlert className="h-4 w-4 text-[#FF6B4A]" strokeWidth={1.5} />
+                    <span>Decrypted (selected key was an authorized recipient)</span>
                   </>
                 )}
               </div>
               {!rivalProof.result.decrypted && (
-                <div className="mt-2 rounded border border-[#1E2A40] bg-[#070B12] p-2.5 font-mono text-[11px] text-amber-200">
+                <div className="mt-2.5 rounded-md border border-[#0F766E]/60 bg-[#07291E] p-3 font-mono text-xs">
                   <div>
-                    <span className="text-[#586984]">Thrown Error:</span>{' '}
-                    <span className="text-red-300">{rivalProof.result.errorName}</span>
+                    <span className="text-[#6EE7B7]">Thrown Error: </span>
+                    <span className="font-semibold text-[#FF6B4A]">
+                      {rivalProof.result.errorName}
+                    </span>
                   </div>
-                  <div className="mt-1 break-all text-[#8899B4]">{rivalProof.result.error}</div>
+                  <div className="mt-1 break-all text-[#A7F3D0]">{rivalProof.result.error}</div>
                 </div>
               )}
             </div>
           )}
 
           {wiretapEvents.length === 0 ? (
-            <div className="rounded border border-dashed border-[#1E2A40] bg-[#0B0F17] p-6 text-center text-xs text-[#586984]">
+            <div className="rounded-lg bg-[#162033] p-6 text-center text-xs text-[#94A3B8]">
               Wiretap buffer is empty. Broadcast an RFQ to observe live opaque ML-KEM-1024 envelopes.
             </div>
           ) : (
-            <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+            <div className="-mx-5 max-h-80 divide-y divide-[#243247] overflow-y-auto border-y border-[#243247] bg-[#162033]/50">
               {[...wiretapEvents].reverse().map((evt, index) => (
                 <div
                   key={`${evt.envelope.envelopeId}-${evt.channel}-${index}`}
-                  className="rounded border border-[#1E2A40] bg-[#0B0F17] p-3"
+                  className="p-3.5 transition-colors hover:bg-[#162033]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 font-mono text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                        className={`rounded-md border px-2 py-0.5 text-xs font-semibold uppercase ${
                           evt.channel === 'quote'
-                            ? 'bg-amber-500/20 text-amber-300'
+                            ? 'border-[#FFB347]/40 bg-[#261A08] text-[#FFB347]'
                             : evt.channel === 'audit'
-                              ? 'bg-cyan-500/20 text-cyan-300'
+                              ? 'border-[#1C9BB8]/40 bg-[#0D2B36] text-[#7DD3FC]'
                               : evt.channel === 'netting-propose' ||
                                   evt.channel === 'netting-cosign'
-                                ? 'bg-purple-500/20 text-purple-300'
-                                : 'bg-emerald-500/20 text-emerald-300'
+                                ? 'border-[#475569] bg-[#0F172A] text-[#CBD5E1]'
+                                : 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
                         }`}
                       >
                         {evt.channel}
                       </span>
-                      <span className="text-[#E6EDF7]">
+                      <span className="text-[#F1F5F9]">
                         envId {shortHex(evt.envelope.envelopeId, 6, 4)}
                       </span>
-                      <span className="text-[#586984]">
+                      <span className="text-[#94A3B8] tabular-nums">
                         room {evt.envelope.roomId} · ep {evt.envelope.roomEpoch}
                       </span>
-                      <span className="text-cyan-300">
+                      <span className="text-[#1C9BB8] tabular-nums">
                         {Math.floor((evt.envelope.ciphertextHex.length - 2) / 2)} bytes
                       </span>
                     </div>
@@ -440,14 +461,14 @@ export function InspectorTabs({
                       <button
                         type="button"
                         onClick={() => handleRivalDecrypt(evt)}
-                        className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 font-mono text-[10px] text-amber-200 hover:bg-amber-500/20"
+                        className="inline-flex min-h-[36px] items-center rounded-md border border-[#FFB347]/40 bg-[#261A08] px-2.5 py-1 font-mono text-xs font-medium text-[#FFB347] transition-colors hover:border-[#FFB347]"
                       >
                         Attempt Decrypt as Rival
                       </button>
                     )}
                   </div>
 
-                  <div className="mt-2 truncate rounded bg-[#070B12] px-2.5 py-1.5 font-mono text-[10px] text-[#586984]">
+                  <div className="mt-2.5 truncate rounded-md bg-[#0C0D0D] px-3 py-2 font-mono text-xs text-[#94A3B8]">
                     {evt.envelope.ciphertextHex}
                   </div>
                 </div>
@@ -459,15 +480,15 @@ export function InspectorTabs({
 
       {/* TAB 3: COMPLIANCE AUDITOR */}
       {activeTab === 'auditor' && (
-        <div className="mt-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-[#1E2A40] bg-[#0B0F17] p-3">
+        <div className="space-y-4 p-5">
+          <div className="flex flex-col gap-3 rounded-lg bg-[#162033] p-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <div className="text-xs font-semibold text-[#E6EDF7]">
+              <h3 className="text-xs font-semibold text-[#F1F5F9]">
                 Auditor Best-Execution Bundle &amp; Integrity Anchor Proof
-              </div>
-              <p className="mt-0.5 font-mono text-[10px] text-[#8899B4]">
+              </h3>
+              <p className="mt-1 font-mono text-xs text-[#94A3B8]">
                 Auditor KEM Key Hash:{' '}
-                <span className="text-cyan-300">
+                <span className="text-[#1C9BB8]">
                   {shortHex(getDefaultAuditorIdentity().kemKeyHash, 8, 6)}
                 </span>
               </p>
@@ -478,9 +499,9 @@ export function InspectorTabs({
                 type="button"
                 disabled={isCheckingAudit || (!auditEnvelope && !settledReceipt)}
                 onClick={() => handleInspectAudit(false)}
-                className="inline-flex items-center gap-1.5 rounded bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-[#070B12] transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#FF4D1C] px-3.5 py-2 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#243247] disabled:bg-[#0F172A] disabled:text-[#94A3B8]"
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
+                <ShieldCheck className="h-4 w-4" strokeWidth={1.5} />
                 {isCheckingAudit ? 'Verifying...' : 'Verify & Unseal Audit Bundle'}
               </button>
 
@@ -488,9 +509,9 @@ export function InspectorTabs({
                 type="button"
                 disabled={isCheckingAudit || (!auditEnvelope && !settledReceipt)}
                 onClick={() => handleInspectAudit(true)}
-                className="inline-flex items-center gap-1.5 rounded border border-red-500/50 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#A10E0E] bg-[#3A0A0A] px-3.5 py-2 text-xs font-semibold text-[#FF6B4A] transition-colors hover:bg-[#4D1010] disabled:cursor-not-allowed disabled:border-[#243247] disabled:bg-[#0F172A] disabled:text-[#94A3B8]"
               >
-                <Bug className="h-3.5 w-3.5 text-red-400" />
+                <Bug className="h-4 w-4" strokeWidth={1.5} />
                 Flip 1 Ciphertext Byte (Tamper Test)
               </button>
 
@@ -498,9 +519,9 @@ export function InspectorTabs({
                 <button
                   type="button"
                   onClick={() => handleInspectAudit(false)}
-                  className="inline-flex items-center gap-1 rounded border border-[#1E2A40] bg-[#0F1623] px-2.5 py-1.5 font-mono text-[10px] text-[#8899B4] hover:text-[#E6EDF7]"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#475569] bg-[#0F172A] px-3 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B]"
                 >
-                  <RotateCcw className="h-3 w-3" />
+                  <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
                   Restore Authentic
                 </button>
               )}
@@ -508,82 +529,87 @@ export function InspectorTabs({
           </div>
 
           {!auditEnvelope && !settledReceipt ? (
-            <div className="rounded border border-dashed border-[#1E2A40] bg-[#0B0F17] p-6 text-center text-xs text-[#586984]">
-              Execute an Atomic DvP fill first to seal the Best-Execution bundle to the Compliance
-              Auditor&apos;s ML-KEM-1024 key and anchor its keccak256 hash.
+            <div className="rounded-lg bg-[#162033] p-6 text-center text-xs text-[#94A3B8]">
+              Settle an Atomic DvP, Split-Tranche Escrow, or Netted Epoch first to seal the
+              Best-Execution bundle to the Compliance Auditor&apos;s ML-KEM-1024 key and anchor its
+              keccak256 hash.
             </div>
           ) : auditInspection ? (
             auditInspection.hashMatched ? (
-              <div className="space-y-3 rounded border border-emerald-500/40 bg-emerald-500/5 p-3.5">
+              <div className="space-y-3 rounded-lg border border-[#0F766E] bg-[#0B3D2E] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                    <CheckCircle2 className="h-4 w-4" />
-                    CRYPTOGRAPHIC PROOF: keccak256(ciphertext) === anchoredAudits[tradeId]
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#F1F5F9]">
+                    <CheckCircle2 className="h-4 w-4 text-[#34D399]" strokeWidth={1.5} />
+                    Cryptographic Proof: keccak256(ciphertext) === anchoredAudits[tradeId]
                   </span>
-                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] text-emerald-200">
-                    UNSEALED WITH AUDITOR ML-KEM-1024 KEY
+                  <span className="rounded-md border border-[#0F766E] bg-[#07291E] px-2.5 py-0.5 font-mono text-xs text-[#A7F3D0]">
+                    Unsealed with Auditor ML-KEM-1024 Key
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 font-mono text-[11px] sm:grid-cols-2">
-                  <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2">
-                    <div className="text-[10px] text-[#586984]">Anchored Hash</div>
-                    <div className="mt-0.5 truncate text-[#E6EDF7]">
+                <div className="grid grid-cols-1 divide-y divide-[#0F766E]/60 overflow-hidden rounded-lg border border-[#0F766E]/60 bg-[#07291E] font-mono text-xs sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                  <div className="p-3">
+                    <div className="font-sans text-xs text-[#6EE7B7]">Anchored Hash</div>
+                    <div className="mt-1 truncate text-[#F1F5F9]">
                       {auditInspection.onchainHash}
                     </div>
                   </div>
-                  <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-2">
-                    <div className="text-[10px] text-[#586984]">Computed keccak256</div>
-                    <div className="mt-0.5 truncate text-emerald-300">
+                  <div className="p-3">
+                    <div className="font-sans text-xs text-[#6EE7B7]">Computed keccak256</div>
+                    <div className="mt-1 truncate text-[#34D399]">
                       {auditInspection.computedHash}
                     </div>
                   </div>
                 </div>
 
                 {auditInspection.bundle.settlementMode === 'netted' && (
-                  <div className="rounded border border-purple-500/35 bg-purple-500/10 p-2.5 font-mono text-[11px] text-purple-200">
-                    <span className="font-bold">NETTED EPOCH AUDIT:</span>{' '}
+                  <div className="rounded-lg border border-[#1C9BB8]/40 bg-[#07291E] p-3 font-mono text-xs text-[#A7F3D0]">
+                    <span className="font-semibold text-[#F1F5F9]">Netted Epoch Audit: </span>
                     {auditInspection.bundle.allQuotes.filter((q) => q.selected).length} itemized
                     off-chain fills anchored under batch{' '}
-                    {shortHex(auditInspection.bundle.tradeId ?? auditInspection.bundle.rfq.rfqId, 6, 4)}{' '}
+                    {shortHex(
+                      auditInspection.bundle.tradeId ?? auditInspection.bundle.rfq.rfqId,
+                      6,
+                      4,
+                    )}{' '}
                     (hidden from public EVM calldata)
                   </div>
                 )}
 
-                <div className="overflow-x-auto rounded border border-[#1E2A40] bg-[#0B0F17]">
+                <div className="overflow-x-auto rounded-lg border border-[#0F766E]/60 bg-[#07291E]">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-[#1E2A40] bg-[#0F1623]/70 text-[10px] uppercase tracking-wider text-[#586984]">
+                    <thead className="border-b border-[#0F766E]/60 bg-[#051F17] text-xs font-medium text-[#6EE7B7]">
                       <tr>
-                        <th className="px-3 py-2">Status</th>
-                        <th className="px-3 py-2">Maker</th>
-                        <th className="px-3 py-2 text-right">Maker Offer</th>
-                        <th className="px-3 py-2 text-right">Quote Hash</th>
+                        <th className="px-3.5 py-2.5 font-medium">Status</th>
+                        <th className="px-3.5 py-2.5 font-medium">Maker</th>
+                        <th className="px-3.5 py-2.5 text-right font-medium">Maker Offer</th>
+                        <th className="px-3.5 py-2.5 text-right font-medium">Quote Hash</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#1E2A40]/70 font-mono tabular-nums">
+                    <tbody className="divide-y divide-[#0F766E]/40 font-mono text-xs tabular-nums">
                       {auditInspection.bundle.allQuotes.map((rec) => {
                         const tok = getTokenByAddress(rec.quote.makerToken);
                         return (
                           <tr key={rec.quoteHash}>
-                            <td className="px-3 py-2">
+                            <td className="px-3.5 py-2.5">
                               {rec.selected ? (
-                                <span className="rounded bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-[#070B12]">
-                                  WINNER
+                                <span className="inline-flex rounded-md border border-[#34D399]/50 bg-[#0B3D2E] px-2 py-0.5 text-xs font-semibold text-[#34D399]">
+                                  Winner
                                 </span>
                               ) : (
-                                <span className="rounded bg-[#141D2E] px-1.5 py-0.5 text-[10px] text-[#8899B4]">
-                                  LOSING (SEALED)
+                                <span className="inline-flex rounded-md border border-[#0F766E]/60 bg-[#0B3D2E]/50 px-2 py-0.5 text-xs text-[#A7F3D0]">
+                                  Losing (Sealed)
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-2 text-[#E6EDF7]">
+                            <td className="px-3.5 py-2.5 text-[#F1F5F9]">
                               {shortHex(rec.quote.maker, 6, 4)}
                             </td>
-                            <td className="px-3 py-2 text-right text-[#E6EDF7]">
+                            <td className="px-3.5 py-2.5 text-right text-[#F1F5F9]">
                               {formatTokenAmount(rec.quote.makerAmount, tok?.decimals ?? 18, 4)}{' '}
                               {tok?.symbol ?? ''}
                             </td>
-                            <td className="px-3 py-2 text-right text-cyan-300">
+                            <td className="px-3.5 py-2.5 text-right text-[#A7F3D0]">
                               {shortHex(rec.quoteHash, 6, 4)}
                             </td>
                           </tr>
@@ -594,22 +620,24 @@ export function InspectorTabs({
                 </div>
               </div>
             ) : (
-              <div className="space-y-2.5 rounded border border-red-500/50 bg-red-500/10 p-3.5">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-red-300">
-                  <AlertOctagon className="h-4 w-4 text-red-400" />
-                  TAMPER DETECTED — {auditInspection.errorName} FIRED BEFORE DECRYPTION
+              <div className="space-y-3 rounded-lg border border-[#A10E0E] bg-[#3A0A0A] p-4 text-[#FFD5CC]">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#FF6B4A]">
+                  <AlertOctagon className="h-4 w-4" strokeWidth={1.5} />
+                  Tamper Detected: {auditInspection.errorName} fired before decryption
                 </div>
-                <p className="text-xs text-red-200">{auditInspection.error}</p>
-                <div className="grid grid-cols-1 gap-2 font-mono text-[11px] sm:grid-cols-2">
-                  <div className="rounded border border-red-500/30 bg-[#070B12] p-2">
-                    <div className="text-[10px] text-[#8899B4]">Expected On-Chain Anchor</div>
-                    <div className="mt-0.5 truncate text-emerald-300">
+                <p className="text-xs leading-relaxed text-[#FFD5CC]">{auditInspection.error}</p>
+                <div className="grid grid-cols-1 divide-y divide-[#A10E0E]/60 overflow-hidden rounded-lg border border-[#A10E0E]/60 bg-[#240606] font-mono text-xs sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                  <div className="p-3">
+                    <div className="font-sans text-xs text-[#FCA5A5]">Expected On-Chain Anchor</div>
+                    <div className="mt-1 truncate text-[#34D399]">
                       {auditInspection.onchainHash}
                     </div>
                   </div>
-                  <div className="rounded border border-red-500/30 bg-[#070B12] p-2">
-                    <div className="text-[10px] text-[#8899B4]">Tampered Ciphertext keccak256</div>
-                    <div className="mt-0.5 truncate text-red-300">
+                  <div className="p-3">
+                    <div className="font-sans text-xs text-[#FCA5A5]">
+                      Tampered Ciphertext keccak256
+                    </div>
+                    <div className="mt-1 truncate text-[#FF6B4A]">
                       {auditInspection.computedHash}
                     </div>
                   </div>
@@ -617,12 +645,12 @@ export function InspectorTabs({
               </div>
             )
           ) : (
-            <div className="rounded border border-[#1E2A40] bg-[#0B0F17] p-4 text-xs text-[#8899B4]">
+            <div className="rounded-lg border border-[#243247] bg-[#162033]/50 p-4 text-xs leading-relaxed text-[#CBD5E1]">
               Audit bundle sealed ({shortHex(auditBundleHash ?? '0x', 8, 6)}). Click{' '}
-              <strong className="text-cyan-300">Verify &amp; Unseal Audit Bundle</strong> to verify
-              against the anchor and decrypt locally, or click{' '}
-              <strong className="text-red-300">Flip 1 Ciphertext Byte</strong> to test tamper
-              rejection.
+              <strong className="font-semibold text-[#F1F5F9]">Verify &amp; Unseal Audit Bundle</strong>{' '}
+              to verify against the anchor and decrypt locally, or click{' '}
+              <strong className="font-semibold text-[#FF6B4A]">Flip 1 Ciphertext Byte</strong> to
+              prove tamper rejection.
             </div>
           )}
         </div>

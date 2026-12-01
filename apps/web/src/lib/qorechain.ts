@@ -105,7 +105,7 @@ export function createQoredarkWagmiConfig(
       },
     ],
     {
-      appName: 'QoreDark — Post-Quantum Dark RFQ & OTC Desk',
+      appName: 'SealDesk — Post-Quantum Sealed OTC Desk',
       projectId,
     },
   );

@@ -28,9 +28,9 @@ export function Providers({ children }: { children: ReactNode }) {
         <RainbowKitProvider
           modalSize="compact"
           theme={darkTheme({
-            accentColor: '#10B981',
-            accentColorForeground: '#070B12',
-            borderRadius: 'small',
+            accentColor: '#FF4D1C',
+            accentColorForeground: '#0C0D0D',
+            borderRadius: 'medium',
             overlayBlur: 'small',
           })}
         >

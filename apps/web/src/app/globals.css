@@ -4,35 +4,92 @@
 
 :root {
   color-scheme: dark;
-  --bg-terminal: #070b12;
-  --bg-panel: #0f1623;
-  --border-panel: #1e2a40;
+  --bg-ground: #0C0D0D;
+  --bg-surface: #0F172A;
+  --bg-elevated: #162033;
+  --border-hairline: #243247;
+  --border-active: #475569;
+  --ink-primary: #F1F5F9;
+  --ink-secondary: #CBD5E1;
+  --ink-muted: #94A3B8;
+  --accent-ember: #FF4D1C;
+  --accent-ember-hover: #E03E11;
+  --accent-amber: #FFB347;
+  --peacock-surface: #0B3D2E;
+  --peacock-border: #0F766E;
+  --peacock-indicator: #1C9BB8;
+  --peacock-ink: #34D399;
+  --slash-surface: #3A0A0A;
+  --slash-border: #A10E0E;
+  --slash-ink: #FF6B4A;
 }
 
 html,
 body {
-  background-color: #070b12;
-  color: #e6edf7;
+  background-color: #0C0D0D;
+  color: #F1F5F9;
+  caret-color: #FF4D1C;
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+::selection {
+  background-color: rgba(255, 77, 28, 0.28);
+  color: #F1F5F9;
+}
+
+:focus-visible {
+  outline: 2px solid #FF4D1C;
+  outline-offset: 2px;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom slim terminal scrollbars */
+button,
+a,
+input,
+select {
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-duration: 180ms;
+}
+
+/* Custom obsidian / steel-sky scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #070b12;
+  background: #0C0D0D;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e2a40;
+  background: #243247;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #2c3d5b;
+  background: #475569;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
