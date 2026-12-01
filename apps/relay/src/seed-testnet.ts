@@ -3,6 +3,7 @@ import {
   createWalletClient,
   defineChain,
   getAddress,
+  hexToBytes,
   http,
   parseUnits,
   toHex,
@@ -10,6 +11,16 @@ import {
   type Hex,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import {
+  EthNativeSigner,
+  fetchEvmWindow,
+  fetchPqcStatus,
+  openEvmWindowMsg,
+  pqcMsg,
+  recommendedGasPriceUqor,
+  signProofOfPossession,
+  unifiedAccountFromSeed,
+} from '@qorechain/sdk';
 import {
   CHAIN_CONFIG,
   ERC20_ABI,
@@ -57,6 +68,197 @@ async function waitForSuccessfulReceipt(
   }
 }
 
+interface AuthAccountResponse {
+  account?: {
+    account_number?: string;
+    sequence?: string;
+    base_account?: {
+      account_number?: string;
+      sequence?: string;
+    };
+  };
+}
+
+interface BroadcastRestResponse {
+  tx_response?: {
+    code?: number;
+    txhash?: string;
+    raw_log?: string;
+    height?: string;
+  };
+}
+
+async function fetchAccountSeq(restUrl: string, cosmosAddress: string): Promise<{
+  accountNumber: bigint;
+  sequence: bigint;
+}> {
+  const res = await fetch(`${restUrl}/cosmos/auth/v1beta1/accounts/${cosmosAddress}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Cosmos account ${cosmosAddress}: HTTP ${res.status}`);
+  }
+  const body = (await res.json()) as AuthAccountResponse;
+  const acct = body.account?.base_account ?? body.account;
+  if (!acct?.account_number) {
+    throw new Error(`Cosmos account ${cosmosAddress} not found on chain (fund it with QOR first).`);
+  }
+  return {
+    accountNumber: BigInt(acct.account_number),
+    sequence: BigInt(acct.sequence ?? '0'),
+  };
+}
+
+async function pollCosmosTx(restUrl: string, txHash: string, timeoutMs = 45_000): Promise<{
+  code: number;
+  height?: number;
+  rawLog?: string;
+}> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const res = await fetch(`${restUrl}/cosmos/tx/v1beta1/txs/${txHash}`);
+    if (res.ok) {
+      const body = (await res.json()) as BroadcastRestResponse;
+      if (body.tx_response) {
+        return {
+          code: body.tx_response.code ?? 0,
+          height: body.tx_response.height ? Number(body.tx_response.height) : undefined,
+          rawLog: body.tx_response.raw_log,
+        };
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1_500));
+  }
+  throw new Error(`Timed out waiting for Cosmos tx ${txHash}`);
+}
+
+function createRestBroadcaster(restUrl: string) {
+  return {
+    async broadcastTx(txBytes: Uint8Array) {
+      const res = await fetch(`${restUrl}/cosmos/tx/v1beta1/txs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tx_bytes: Buffer.from(txBytes).toString('base64'),
+          mode: 'BROADCAST_MODE_SYNC',
+        }),
+      });
+      const data = (await res.json()) as BroadcastRestResponse;
+      const txResp = data.tx_response;
+      if (!txResp?.txhash) {
+        throw new Error(`Cosmos broadcast failed (HTTP ${res.status}): ${JSON.stringify(data)}`);
+      }
+      if (txResp.code && txResp.code !== 0) {
+        throw new Error(`Cosmos CheckTx failed (code ${txResp.code}): ${txResp.raw_log ?? ''}`);
+      }
+      const committed = await pollCosmosTx(restUrl, txResp.txhash);
+      return {
+        transactionHash: txResp.txhash,
+        code: committed.code,
+        height: committed.height,
+        rawLog: committed.rawLog,
+      };
+    },
+  };
+}
+
+async function ensureMakerPqcAndEvmWindow(
+  keyHex: Hex,
+  pqcKeys: { publicKey: Uint8Array; secretKey: Uint8Array },
+  label: string,
+): Promise<void> {
+  const restUrl = (process.env.QORE_REST_URL ?? CHAIN_CONFIG.restUrl).replace(/\/$/, '');
+  const chainId = process.env.QORE_CHAIN_ID ?? CHAIN_CONFIG.cosmosChainId;
+  const baseUnified = unifiedAccountFromSeed(hexToBytes(keyHex), { legacySeedDerivation: true });
+  const unified = {
+    ...baseUnified,
+    pqc: { publicKey: pqcKeys.publicKey, secretKey: pqcKeys.secretKey },
+  };
+  const transport = createRestBroadcaster(restUrl);
+
+  let gasPrice = 0.05;
+  try {
+    const rec = Number(await recommendedGasPriceUqor({ rest: restUrl }));
+    if (Number.isFinite(rec) && rec > 0) gasPrice = rec;
+  } catch {
+    // Use testnet default
+  }
+
+  // A. Register Cosmos-layer ML-DSA-87 key (makes 0x...0a02 pqcKeyStatus == true for Room #1!)
+  let pqcRegistered = false;
+  try {
+    const status = await fetchPqcStatus({ rest: restUrl, address: unified.cosmos });
+    pqcRegistered = Boolean(status && (status as { registered?: boolean }).registered);
+  } catch {
+    pqcRegistered = false;
+  }
+
+  if (!pqcRegistered) {
+    const { accountNumber, sequence } = await fetchAccountSeq(restUrl, unified.cosmos);
+    const pop = signProofOfPossession({
+      chainId,
+      account: unified.cosmos,
+      algorithmId: 1,
+      keypair: unified.pqc,
+    });
+    const regMsg = pqcMsg.registerPqcKeyV2({
+      sender: unified.cosmos,
+      publicKey: unified.pqc.publicKey,
+      algorithmId: 1,
+      ecdsaPubkey: hexToBytes(unified.publicKey as Hex),
+      keyType: 'eth_secp256k1',
+      proofOfPossession: pop,
+    });
+    const gasLimit = 350_000;
+    const feeUqor = Math.ceil(gasLimit * gasPrice * 1.5);
+    const classicalSigner = new EthNativeSigner(unified, {
+      signMode: 'classical',
+      rest: restUrl,
+    });
+    const res = await classicalSigner.signAndBroadcast(transport, {
+      chainId,
+      accountNumber,
+      sequence,
+      messages: [regMsg],
+      fee: { amount: [{ denom: 'uqor', amount: String(feeUqor) }], gas: String(gasLimit) },
+      memo: `QoreDark: register ML-DSA-87 key for ${label}`,
+    });
+    if (res.code !== 0) {
+      throw new Error(`${label} MsgRegisterPQCKeyV2 failed (code ${res.code}): ${res.rawLog ?? ''}`);
+    }
+    console.log(`[seed] ${label}: registered Cosmos ML-DSA-87 key (${res.transactionHash})`);
+  }
+
+  // B. Open EVM Authorisation Window for the Maker's EVM seeding transactions
+  const win = await fetchEvmWindow({ rest: restUrl, address: unified.cosmos });
+  if (!win.found) {
+    const { accountNumber, sequence } = await fetchAccountSeq(restUrl, unified.cosmos);
+    const openMsg = openEvmWindowMsg({
+      sender: unified.cosmos,
+      blocks: 2000,
+      maxTxs: 25,
+      maxValue: '5000000', // 5 QOR cap
+    });
+    const gasLimit = 350_000;
+    const feeUqor = Math.ceil(gasLimit * gasPrice * 1.5);
+    const hybridSigner = new EthNativeSigner(unified, {
+      signMode: 'hybrid',
+      signBytesVersion: 'auto',
+      rest: restUrl,
+    });
+    const res = await hybridSigner.signAndBroadcast(transport, {
+      chainId,
+      accountNumber,
+      sequence,
+      messages: [openMsg],
+      fee: { amount: [{ denom: 'uqor', amount: String(feeUqor) }], gas: String(gasLimit) },
+      memo: `QoreDark: open EVM window for ${label}`,
+    });
+    if (res.code !== 0) {
+      throw new Error(`${label} MsgOpenEVMWindow failed (code ${res.code}): ${res.rawLog ?? ''}`);
+    }
+    console.log(`[seed] ${label}: opened EVM window (${res.transactionHash})`);
+  }
+}
+
 async function seedDeskOnChain(
   deskAddress: Address,
   rpcUrl: string,
@@ -76,6 +278,9 @@ async function seedDeskOnChain(
   const publicClient = createPublicClient({ chain, transport: http(rpcUrl) });
   const walletClient = createWalletClient({ account, chain, transport: http(rpcUrl) });
   const txHashes: Hex[] = [];
+
+  // 0. Ensure Maker's Cosmos-layer ML-DSA-87 key is registered (0x...0a02) & EVM window is open
+  await ensureMakerPqcAndEvmWindow(keyHex, derived.pqcKeys, desk.label);
 
   // 1. Bind ML-DSA-87 public key on QoreDarkDesk
   const existingKeyHash = await publicClient.readContract({
@@ -98,9 +303,8 @@ async function seedDeskOnChain(
 
   // 2. Deposit & post bond in native QOR if funded above gas reserve
   const qorBalance = await publicClient.getBalance({ address: account.address });
-  const gasReserve = parseUnits('0.5', 18);
-  if (qorBalance > gasReserve * 3n) {
-    const depositAmount = parseUnits('1', 18);
+  if (qorBalance > parseUnits('1.5', 18)) {
+    const depositAmount = qorBalance > parseUnits('2.2', 18) ? parseUnits('1', 18) : parseUnits('0.75', 18);
     const bondAmount = parseUnits('0.5', 18);
 
     const depHash = await walletClient.writeContract({
