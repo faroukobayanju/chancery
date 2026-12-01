@@ -12,12 +12,14 @@
     "build": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "seed:testnet": "tsx src/seed-testnet.ts"
+    "seed:testnet": "tsx src/seed-testnet.ts",
+    "open-evm-window": "tsx src/open-evm-window.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",
     "@qorechain/qoreseal": "^0.1.0",
     "@qorechain/qoresign": "^0.2.0",
+    "@qorechain/sdk": "^0.14.0",
     "@qoredark/maker-sdk": "workspace:*",
     "@qoredark/shared": "workspace:*",
     "hono": "^4.6.14",

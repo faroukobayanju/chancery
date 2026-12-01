@@ -19,6 +19,9 @@ importers:
       '@qorechain/qoresign':
         specifier: ^0.2.0
         version: 0.2.0
+      '@qorechain/sdk':
+        specifier: ^0.14.0
+        version: 0.14.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)(viem@2.58.7(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))
       '@qoredark/maker-sdk':
         specifier: workspace:*
         version: link:../../packages/maker-sdk
