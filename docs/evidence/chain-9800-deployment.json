@@ -1,0 +1,71 @@
+{
+  "project": "Chancery",
+  "tagline": "Post-Quantum Sealed OTC Desk",
+  "network": {
+    "cosmosChainId": "qorechain-diana",
+    "evmChainId": 9800,
+    "evmRpcUrl": "https://evm-testnet.qore.host",
+    "restUrl": "https://api-testnet.qore.host",
+    "explorerUrl": "https://explore.qore.network"
+  },
+  "deployer": {
+    "evmAddress": "0x814D1ca4467B747e1b0e46293d107689F0646960",
+    "cosmosAddress": "qor1s9x3efzx0d68uxcwgc5n6yrk38cxg6tqky06h3",
+    "openEvmWindowTx": "07D7906AE23205F78053364FEDC27ACF8A63C7F179DB16383AD927AD87B11001",
+    "openEvmWindowBlock": 11091219
+  },
+  "contract": {
+    "name": "QoreDarkDesk",
+    "address": "0xeEB70eda747159DC88dDF5698DD7E6F098469540",
+    "deployBlock": 11091241,
+    "deployTxHash": "0xfeffa2fb2ec26a23f10b738d2c7c7676f5b51156a2c643180430ded7b513b75b",
+    "createRoom1TxHash": "0x6ed6399ee0e627346f046275d2b4d9e3bc867caf847d8fa31acc81f36c31d4e9",
+    "auditorKemKeyHash": "0xb68f990d406195d2dd4588616c78df2e61c273d1b786c06031b42aa52bf9cca3",
+    "pqcVerifyPrecompile": "0x0000000000000000000000000000000000000a01",
+    "pqcKeyStatusPrecompile": "0x0000000000000000000000000000000000000a02"
+  },
+  "seededMakerDesks": [
+    {
+      "label": "Atlas Tight Desk",
+      "address": "0x05b98DeeC47485aD582e9326aBFB4366F2d3a222",
+      "kemKeyHash": "0x560faf29ec2a648040da2375d671be16dbb1e5470f7ceaaed857c8a550471e8c",
+      "pqcKeyHash": "0x40ee237c012026c86a5e27a280a0cd3b0bf1ac5827d0d1a573d533c71b444c8f",
+      "cosmosRegisterPqcKeyV2Tx": "572A286D7870FADE369AC2B82F9D6C46A5E13FD3B69F4D4B7CD80E588410E001",
+      "cosmosOpenEvmWindowTx": "F39A8167CB7EFA3F0980E580E000C80D64A40C39945963E329640C064BFC59C8",
+      "evmFundingTx": "0x596d6bd7b858f207e6d0c41b0876efe778d6b775407070f5c5b66c1630967bab",
+      "evmSeedTxs": {
+        "registerDeskPqcKey": "0xf482f50193bf58b81eb656892531c4db2e6ed13f1c531580e872efd7d4ff1856",
+        "depositNative": "0x8c564ba83a6aca8ced10e935295d83506af36d805b218b561327d08744afe6e5",
+        "postMakerBondNative": "0x315d374cd7948b732dbe1c7ad2b52d109898bee067cc969243f4205cbfbc4ac9"
+      }
+    },
+    {
+      "label": "Bastion Block Desk",
+      "address": "0x03214b3600bC44795d1080b750b3Dab5B2442CDF",
+      "kemKeyHash": "0x83f8112b5991b5cbbc883968d146805e3dc4ea14c741a7b6a47dcdd5bbb5b36b",
+      "pqcKeyHash": "0x2264974f686352b987bf2d4c9c85d68bfb20b00db0001cc1663dfca6b940c5af",
+      "cosmosRegisterPqcKeyV2Tx": "8664C2E45BFF8D358DE58C669550BFCFD2A5807A65444705B1DAE2C4A075A646",
+      "cosmosOpenEvmWindowTx": "38E21541655B015B5CDC8FC9DE2D3E6FB7170155AF5D010BA147F3DC237B1A6C",
+      "evmFundingTx": "0x0a9ee96c0fa939fe276d471a8743ba6abe418af3ba9f2bf0273b9e21e26e82a8",
+      "evmSeedTxs": {
+        "registerDeskPqcKey": "0xc9319222ff68002e25f0e6316297c3a3093bbbf5c7da0aa591c78c709e212872",
+        "depositNative": "0xe3a2bd1a03f8b1c266ab4bcba2378bd15c098c9e79dd9bccbd102450c3ab84d6",
+        "postMakerBondNative": "0x3b8bd8d357660101e8729284c81727b8ce9175e8bef8215e2fbbc52b745f6160"
+      }
+    },
+    {
+      "label": "Vanguard RWA Desk",
+      "address": "0xb87C8808caF7Df4d9EC26f888D48036041412625",
+      "kemKeyHash": "0xd9d0e74fb981d73780e8a81cb92c04c25e424357b6281f7262ab5d6f3798df4d",
+      "pqcKeyHash": "0x3dff439e4cbe64155a2b1ec4cdfab5604ffc4f23796924592af6857c22c30600",
+      "cosmosRegisterPqcKeyV2Tx": "7F59EE64376A489C309C619B4BEC1FA7ABF287C3EF8615FF1DFC807AF487BBBB",
+      "cosmosOpenEvmWindowTx": "8F9786029AE53542817E581FCB8082D71AECA0277164F719823F41DD17E19075",
+      "evmFundingTx": "0xf3a984214a3d6192a8e460328632ed97285f242e15ff2e6f79b125138fd184dd",
+      "evmSeedTxs": {
+        "registerDeskPqcKey": "0x2e69e628051b67ff8f03f1c5aad8886f27a41ab3b699073b6687e7a9657f5e48",
+        "depositNative": "0xcd2e2a6a4b962557381880615b363e6f0ba835f55597d3609ef0df207995ea22",
+        "postMakerBondNative": "0x2f08dc221894076eb4a5056e6454b3a405315158ea9f4d7adcc0f98938e94a09"
+      }
+    }
+  ]
+}

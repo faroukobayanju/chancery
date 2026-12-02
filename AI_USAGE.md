@@ -1,7 +1,7 @@
-# AI Usage & Engineering Methodology (`AI_USAGE.md`) — SealDesk
+# AI Usage & Engineering Methodology (`AI_USAGE.md`) — Chancery
 
 > Submitted for the **Build Before Q-Day — Best AI-Native Build (+$500)** award.
-> Every architectural decision, broken invariant, vulnerability catch, and test count below maps directly to verified commits on branch `feat/qoredark-v1` (base `ea823e3` through live Chain `9800` deployment `0xeEB70eda747159DC88dDF5698DD7E6F098469540`, `SealDesk` rebrand, and full UI/UX redesign `bebeee2`).
+> Every architectural decision, broken invariant, vulnerability catch, and test count below maps directly to verified commits on branch `feat/qoredark-v1` (base `ea823e3` through live Chain `9800` deployment `0xeEB70eda747159DC88dDF5698DD7E6F098469540`, `Chancery` rebrand, and full UI/UX redesign `bebeee2`).
 
 ---
 

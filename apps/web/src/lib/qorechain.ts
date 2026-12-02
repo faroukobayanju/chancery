@@ -105,7 +105,7 @@ export function createQoredarkWagmiConfig(
       },
     ],
     {
-      appName: 'SealDesk — Post-Quantum Sealed OTC Desk',
+      appName: 'Chancery — Post-Quantum Sealed OTC Desk',
       projectId,
     },
   );

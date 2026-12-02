@@ -112,7 +112,7 @@ import {
 } from '../components/NettingDrawer';
 import { GitMerge, KeyRound, Radio, RefreshCw, ShieldCheck } from 'lucide-react';
 
-function SealDeskMark() {
+function ChanceryMark() {
   return (
     <svg
       width="28"
@@ -2340,11 +2340,11 @@ export default function HomePage() {
       {/* 56px Single-Row Institutional Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[#243247] bg-[#0C0D0D]/95 backdrop-blur-md">
         <div className="mx-auto flex min-h-[56px] max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
-          {/* Left: SealDesk Geometric Mark + Wordmark + Chain 9800 Status */}
+          {/* Left: Chancery Geometric Mark + Wordmark + Chain 9800 Status */}
           <div className="flex items-center gap-2.5">
-            <SealDeskMark />
+            <ChanceryMark />
             <span className="font-display text-[15px] font-semibold tracking-[-0.025em] text-[#F1F5F9]">
-              SealDesk
+              Chancery
             </span>
             <span className="text-xs text-[#475569]" aria-hidden="true">
               /

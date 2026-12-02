@@ -1,4 +1,4 @@
-# SealDesk — Design System (`DESIGN.md`)
+# Chancery — Design System (`DESIGN.md`)
 
 ## Visual World
 Swiss Private Clearinghouse × Obsidian Execution Terminal. High-contrast obsidian ground paired with cool Steel Sky slate surfaces, razor-sharp Volcanic ember wax-seal actions, and Peacock emerald strictly reserved for post-quantum verification & settled states. Zero violet/lavender, zero decorative glow, zero nested cards.

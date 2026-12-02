@@ -1,11 +1,27 @@
-# SealDesk — Post-Quantum Sealed OTC Desk
+# Chancery
 
-![SealDesk — Post-Quantum Sealed OTC Desk](docs/cover.png)
+![Chancery — Post-Quantum Sealed OTC Desk](docs/cover.png)
 
-> **Build Before Q-Day (`Encrypted Apps` Track)** · Built natively for **QoreChain Diana Testnet (EVM Chain `9800`)**
-> Post-quantum bilateral OTC liquidity using **`ML-KEM-1024` + `X25519` (`@qorechain/qoreseal`)**, **`ML-DSA-87` (`@qorechain/qoresign`)**, and QoreChain's native EVM precompiles **`pqcVerify` (`0x...0a01`)** & **`pqcKeyStatus` (`0x...0a02`)**. *(On-chain settlement contract `QoreDarkDesk` deployed live at `0xeEB70eda747159DC88dDF5698DD7E6F098469540`.)*
+> **Institutional OTC block trades sealed against Q-Day: rival desks can't read your quote, rogue makers get slashed on-chain, and auditors verify every fill.**
 
-**SealDesk** lets QoreChain validators, DAO treasuries, grant recipients, and regulated RWA issuers execute large block trades (`QOR`, `fUSD`, `fETH`, `fBTC`, and ERC-3643/RWA assets) without pre-trade intent leakage, MEV sandwiching, or plaintext Telegram/Discord desk shading. RFQs travel inside multi-recipient post-quantum sealed envelopes, competing Maker quotes stay **cryptographically blind to rival desks and permanently hidden against Harvest-Now-Decrypt-Later (HNDL) attacks**, winning trades settle atomically inside an internal vault or across time-spaced stealth tranches / netted epochs, and an Auditor-only Best-Execution Bundle hashes directly on-chain.
+*Chancery* — historically the office of the Keeper of the Great Seal, where binding bilateral instruments were wax-sealed, verified, and archived for audit. Built for **Build Before Q-Day (`Encrypted Apps` Track)** on **QoreChain Diana Testnet (Chain `9800`)**.
+
+**Not a mock — live on Chain `9800` (Block `11091241`):**
+
+| Component | What Runs Live & Where the Proof Is |
+|---|---|
+| **Settlement Contract (`QoreDarkDesk`)** | Deployed at [`0xeEB70eda747159DC88dDF5698DD7E6F098469540`](https://explore.qore.network/address/0xeEB70eda747159DC88dDF5698DD7E6F098469540) (deploy tx [`0xfeffa2...3b75b`](https://explore.qore.network/tx/0xfeffa2fb2ec26a23f10b738d2c7c7676f5b51156a2c643180430ded7b513b75b), Room #1 tx [`0x6ed639...31d4e9`](https://explore.qore.network/tx/0x6ed6399ee0e627346f046275d2b4d9e3bc867caf847d8fa31acc81f36c31d4e9)) |
+| **3 Live Quantum-Ready Maker Desks** | `Atlas`, `Bastion`, and `Vanguard` registered Cosmos `ML-DSA-87` keys (`0x...0a02`), opened EVM windows, bound desk keys, deposited `QOR`, and posted slashable bonds — **15 live on-chain txs** logged in [`docs/evidence/chain-9800-deployment.json`](docs/evidence/chain-9800-deployment.json) |
+| **Post-Quantum Crypto (`ML-KEM-1024` + `ML-DSA-87`)** | Real `@qorechain/qoreseal` multi-recipient envelopes + `@qorechain/qoresign` raw digests verified on-chain via `0x...0a01` (`pqcVerify`) and `0x...0a02` (`pqcKeyStatus`); **78 deterministic tests passing** (`41` Foundry + `37` Vitest) |
+| **Cryptographic Inventory & AI Ledger** | Real CycloneDX 1.6 CBOM ([`docs/cbom.json`](docs/cbom.json)) via `@qorechain/qorescan` + commit-backed [`AI_USAGE.md`](AI_USAGE.md) |
+
+## Why Chancery Exists
+
+When a DAO treasury, validator, or RWA fund needs to move **$2M of `QOR` or `fETH`**, they hit two broken options:
+1. **Public DEX** — severe slippage, MEV sandwich attacks, and public mempool intent leakage.
+2. **Telegram / Discord OTC** — plaintext order size leaked to rival desks ("desk shading"), makers ghosting after quoting, zero cryptographic audit trail, and permanent Harvest-Now-Decrypt-Later (HNDL) exposure.
+
+**Chancery** is the third option: RFQs seal to selected makers in `ML-KEM-1024`, competing quotes stay **cryptographically blind to rival desks**, winning fills settle atomically via `ML-DSA-87` (`0x...0a01`) across Instant DvP / Split-Tranche Stealth Escrow / Netted Epoch Clearing, rogue makers who pull liquidity get **slashed 5% on-chain**, and Compliance Auditors decrypt a hash-anchored Best-Execution Bundle.
 
 ---
 

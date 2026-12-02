@@ -1,6 +1,6 @@
-# SealDesk — Product Truth (`PRODUCT.md`)
+# Chancery — Product Truth (`PRODUCT.md`)
 
-- **Name:** **SealDesk** (on-chain contract `QoreDarkDesk` deployed live on QoreChain Diana `9800` at `0xeEB70eda747159DC88dDF5698DD7E6F098469540`)
+- **Name:** **Chancery** (on-chain contract `QoreDarkDesk` deployed live on QoreChain Diana `9800` at `0xeEB70eda747159DC88dDF5698DD7E6F098469540`)
 - **Category:** Post-Quantum Dark RFQ & Sealed OTC Settlement Desk (`Encrypted Apps` track, QoreChain Developer Fest)
 - **Users:** Institutional OTC desks, market makers, crypto treasuries, RWA issuers, compliance auditors, and hackathon/grant judges
 - **Core Workflows:**

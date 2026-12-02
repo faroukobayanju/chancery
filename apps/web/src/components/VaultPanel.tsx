@@ -139,7 +139,7 @@ export function VaultPanel({
       const txHash = await onDeposit(depositSymbol, parsed);
       setActionFeedback({
         kind: 'success',
-        message: `Deposited ${depositAmount} ${depositSymbol} into SealDesk Vault.`,
+        message: `Deposited ${depositAmount} ${depositSymbol} into Chancery Vault.`,
         txHash,
       });
     } catch (err) {

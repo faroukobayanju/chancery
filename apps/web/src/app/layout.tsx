@@ -19,7 +19,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'SealDesk — Post-Quantum Sealed OTC Desk',
+  title: 'Chancery — Post-Quantum Sealed OTC Desk',
   description:
     'Confidential bilateral dark RFQ and atomic DvP settlement on QoreChain Diana (Chain 9800) powered by ML-KEM-1024 QoreSeal and ML-DSA-87 precompile verification.',
 };
