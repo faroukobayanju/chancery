@@ -114,32 +114,15 @@ import { GitMerge, KeyRound, Radio, RefreshCw, ShieldCheck } from 'lucide-react'
 
 function ChanceryMark() {
   return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 28 28"
-      fill="none"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <rect
-        x="2.75"
-        y="2.75"
-        width="22.5"
-        height="22.5"
-        rx="6"
-        fill="#0F172A"
-        stroke="#243247"
-        strokeWidth="1.5"
-      />
-      <circle cx="14" cy="14" r="7.25" stroke="#F1F5F9" strokeWidth="1.5" />
-      <circle cx="14" cy="14" r="3.25" stroke="#FF4D1C" strokeWidth="1.5" />
+    <svg width="24" height="24" viewBox="0 0 256 256" fill="none" aria-hidden="true" className="shrink-0">
       <path
-        d="M14 4.5V6.75M14 21.25V23.5M4.5 14H6.75M21.25 14H23.5"
-        stroke="#FF4D1C"
-        strokeWidth="1.5"
-        strokeLinecap="round"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M128 24C70.562 24 24 70.562 24 128C24 185.438 70.562 232 128 232C159.89 232 188.436 217.648 207.506 195.054L178.414 165.962C166.766 181.202 148.516 191 128 191C93.206 191 65 162.794 65 128C65 93.206 93.206 65 128 65C148.516 65 166.766 74.798 178.414 90.038L207.506 60.946C188.436 38.352 159.89 24 128 24Z"
+        fill="#0C0D0D"
       />
+      <rect x="106" y="106" width="44" height="44" rx="22" fill="#FF4D1C" />
+      <rect x="176" y="114" width="56" height="28" rx="14" fill="#0C0D0D" />
     </svg>
   );
 }
@@ -2336,17 +2319,17 @@ export default function HomePage() {
   const effectiveProtocolFeeBps = sessionMode === 'qorex' && hasLiveDesk ? protocolFeeBps : 0;
 
   return (
-    <div className="min-h-screen bg-[#0C0D0D] text-[#F1F5F9]">
-      {/* 56px Single-Row Institutional Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#243247] bg-[#0C0D0D]/95 backdrop-blur-md">
-        <div className="mx-auto flex min-h-[56px] max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F7F8FA] text-[#0C0D0D]">
+      {/* Floating Centered Pill Navbar */}
+      <div className="sticky top-3 z-30 px-4 pt-3 sm:px-6 lg:px-8">
+        <header className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-2.5 rounded-3xl border border-[#E2E8F0] bg-white/90 px-3 py-1.5 shadow-[0_2px_12px_rgba(15,23,42,0.06)] backdrop-blur-md md:rounded-full">
           {/* Left: Chancery Geometric Mark + Wordmark + Chain 9800 Status */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 pl-1">
             <ChanceryMark />
-            <span className="font-display text-[15px] font-semibold tracking-[-0.025em] text-[#F1F5F9]">
+            <span className="font-display text-[15px] font-semibold tracking-[-0.03em] text-[#0C0D0D]">
               Chancery
             </span>
-            <span className="text-xs text-[#475569]" aria-hidden="true">
+            <span className="text-xs text-[#CBD5E1]" aria-hidden="true">
               /
             </span>
             <span
@@ -2355,32 +2338,32 @@ export default function HomePage() {
                   ? 'Live Relay connected on QoreChain Diana (Chain 9800)'
                   : 'Local PQC Sandbox active on QoreChain Diana (Chain 9800)'
               }
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#CBD5E1]"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#475569]"
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  relayMode === 'live' ? 'bg-[#34D399]' : 'bg-[#FFB347]'
+                  relayMode === 'live' ? 'bg-[#0F766E]' : 'bg-[#FFB347]'
                 }`}
               />
               <span>Chain</span>
-              <span className="font-mono tabular-nums text-[#F1F5F9]">9800</span>
+              <span className="font-mono tabular-nums font-semibold text-[#0F172A]">9800</span>
             </span>
           </div>
 
-          {/* Center: Segmented Room Switcher */}
+          {/* Center: Clean Pill Room Switcher */}
           <div
             role="group"
             aria-label="Trading Room"
-            className="inline-flex items-center gap-1 rounded-lg border border-[#243247] bg-[#0F172A] p-1"
+            className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F1F5F9] p-1"
           >
             <button
               type="button"
               onClick={() => setRoomId(0n)}
               aria-pressed={roomId === 0n}
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
                 roomId === 0n
-                  ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
-                  : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
+                  ? 'border-[#CBD5E1] bg-white text-[#0C0D0D] shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                  : 'border-transparent text-[#475569] hover:text-[#0C0D0D]'
               }`}
             >
               Open Room 0
@@ -2389,37 +2372,40 @@ export default function HomePage() {
               type="button"
               onClick={() => setRoomId(1n)}
               aria-pressed={roomId === 1n}
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
                 roomId === 1n
-                  ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
-                  : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
+                  ? 'border-[#CBD5E1] bg-white text-[#0C0D0D] shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                  : 'border-transparent text-[#475569] hover:text-[#0C0D0D]'
               }`}
             >
               <ShieldCheck
-                className={`h-3.5 w-3.5 ${roomId === 1n ? 'text-[#1C9BB8]' : 'text-[#94A3B8]'}`}
-                strokeWidth={1.5}
+                className={`h-3.5 w-3.5 ${roomId === 1n ? 'text-[#0F766E]' : 'text-[#475569]'}`}
+                strokeWidth={1.75}
               />
               <span>RWA Room 1</span>
-              <span className="rounded bg-[#0C0D0D] px-1.5 py-0.5 font-mono text-xs text-[#1C9BB8]">
+              <span className="rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-2 py-0.5 font-mono text-[11px] font-medium text-[#0F766E]">
                 0x0A02
               </span>
             </button>
           </div>
 
           {/* Right: Demo Taker Pill + RainbowKit ConnectButton */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {sessionMode !== 'qorex' && (
               <button
                 type="button"
                 onClick={() => setDemoEnabled((v) => !v)}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                   demoEnabled
-                    ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
-                    : 'border-[#475569] bg-[#162033] text-[#F1F5F9] hover:border-[#64748B] hover:bg-[#1E2B42]'
+                    ? 'border-[#99F6E4] bg-[#ECFDF5] text-[#0F766E]'
+                    : 'border-[#CBD5E1] bg-[#F1F5F9] text-[#0F172A] hover:bg-[#E2E8F0]'
                 }`}
               >
-                <KeyRound className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.5} />
-                {demoEnabled ? 'Demo Taker Active' : '1-Click Demo Taker'}
+                <KeyRound
+                  className={`h-3.5 w-3.5 ${demoEnabled ? 'text-[#0F766E]' : 'text-[#FF4D1C]'}`}
+                  strokeWidth={1.75}
+                />
+                {demoEnabled ? 'Demo Taker Active' : 'Demo Taker'}
               </button>
             )}
 
@@ -2429,21 +2415,67 @@ export default function HomePage() {
               showBalance={false}
             />
           </div>
+        </header>
+      </div>
+
+      {/* Compact Editorial Hero Band */}
+      <section className="mx-auto max-w-2xl px-4 pb-8 pt-10 text-center sm:px-6">
+        <h1 className="font-display text-4xl font-semibold leading-[1.08] tracking-[-0.035em] text-[#0C0D0D] sm:text-5xl">
+          Block trades sealed against{' '}
+          <span className="text-[#FF4D1C]">Q-Day.</span>
+        </h1>
+        <p className="mt-3 text-[15px] leading-relaxed text-[#475569]">
+          Rival desks never see your quote. Rogue makers get slashed on-chain. Auditors verify
+          every fill.
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (sessionMode === 'disconnected') {
+                setDemoEnabled(true);
+              }
+              document.getElementById('desk')?.scrollIntoView({ behavior: 'smooth' });
+            }}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#0C0D0D] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1E293B]"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-[#FF4D1C]" strokeWidth={1.75} />
+            {sessionMode === 'demo'
+              ? 'Demo Session Active'
+              : sessionMode === 'qorex'
+                ? 'Jump to Live Desk'
+                : 'Start 1-Click Demo'}
+          </button>
+
+          <a
+            href="https://explore.qore.network/address/0xeEB70eda747159DC88dDF5698DD7E6F098469540"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-white px-5 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:border-[#94A3B8] hover:bg-[#F1F5F9]"
+          >
+            <span>Live Contract</span>
+            <span className="font-mono">0xeEB7...9540</span>
+            <span aria-hidden="true">↗</span>
+          </a>
         </div>
-      </header>
+        <p className="mt-2.5 text-xs text-[#526075]">
+          Explore without a wallet. Quotes seal locally via ML-KEM-1024 and verify on QoreChain{' '}
+          <code className="font-mono text-[#0F172A]">0x0A01</code>.
+        </p>
+      </section>
 
       {/* Main Institutional Trading Workspace */}
-      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+      <main id="desk" className="mx-auto max-w-[1440px] scroll-mt-24 px-4 pb-8 sm:px-6 lg:px-8">
         {/* Workspace Title & Operational Controls */}
-        <div className="mb-6 flex flex-col gap-3 border-b border-[#243247] pb-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="mb-6 flex flex-col gap-3 border-b border-[#E2E8F0] pb-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h1 className="font-display text-xl font-semibold tracking-[-0.025em] text-[#F1F5F9]">
+            <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-[#0F172A]">
               Post-Quantum Sealed OTC Desk
-            </h1>
-            <p className="mt-1 max-w-[68ch] text-xs leading-relaxed text-[#94A3B8]">
+            </h2>
+            <p className="mt-1 max-w-[68ch] text-xs leading-relaxed text-[#475569]">
               Bilateral dark RFQs sealed via ML-KEM-1024 + X25519 with ML-DSA-87 firm quote
-              verification (<code className="font-mono text-[#CBD5E1]">0x0A01</code> /{' '}
-              <code className="font-mono text-[#CBD5E1]">0x0A02</code>) on QoreChain Diana.
+              verification (<code className="font-mono text-[#0F172A]">0x0A01</code> /{' '}
+              <code className="font-mono text-[#0F172A]">0x0A02</code>) on QoreChain Diana.
             </p>
           </div>
 
@@ -2452,28 +2484,28 @@ export default function HomePage() {
               type="button"
               onClick={() => void connectToRelay()}
               title="Check or reconnect blind relay"
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#475569] bg-[#162033] px-3.5 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B] hover:bg-[#1E2B42]"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-4 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
             >
               <Radio
-                className={`h-4 w-4 ${relayMode === 'live' ? 'text-[#34D399]' : 'text-[#FFB347]'}`}
-                strokeWidth={1.5}
+                className={`h-3.5 w-3.5 ${relayMode === 'live' ? 'text-[#0F766E]' : 'text-[#B45309]'}`}
+                strokeWidth={1.75}
               />
               <span>
                 {relayMode === 'live'
                   ? `Live Relay (${makers.length} Desks)`
                   : `Local PQC Sandbox (${makers.length} Desks)`}
               </span>
-              <RefreshCw className="h-3.5 w-3.5 text-[#94A3B8]" strokeWidth={1.5} />
+              <RefreshCw className="h-3.5 w-3.5 text-[#475569]" strokeWidth={1.75} />
             </button>
 
             <button
               type="button"
               onClick={() => setIsNettingDrawerOpen(true)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#475569] bg-[#162033] px-3.5 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B] hover:bg-[#1E2B42]"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-4 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
             >
-              <GitMerge className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.5} />
+              <GitMerge className="h-3.5 w-3.5 text-[#FF4D1C]" strokeWidth={1.75} />
               <span>Netting Batch</span>
-              <span className="rounded-md bg-[#0C0D0D] px-2 py-0.5 font-mono text-xs tabular-nums text-[#F1F5F9]">
+              <span className="rounded-full bg-[#0C0D0D] px-2 py-0.5 font-mono text-xs tabular-nums text-white">
                 {nettingQueue.length}
               </span>
             </button>
@@ -2562,15 +2594,15 @@ export default function HomePage() {
       </main>
 
       {/* Honest Cryptographic Boundary Footer */}
-      <footer className="mt-8 border-t border-[#243247] bg-[#0C0D0D] py-4">
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-4 text-xs leading-relaxed text-[#94A3B8] lg:flex-row lg:items-center lg:justify-between sm:px-6 lg:px-8">
+      <footer className="mt-8 border-t border-[#E2E8F0] bg-white py-5">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-4 text-xs leading-relaxed text-[#475569] sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
           <span>
-            <strong className="font-semibold text-[#CBD5E1]">Honest Threat Model:</strong> RFQs and
+            <strong className="font-semibold text-[#0C0D0D]">Honest Threat Model:</strong> RFQs and
             losing quotes stay ML-KEM-1024 + X25519 encrypted off-chain; winning fills settle
-            atomically via ML-DSA-87 (<code className="font-mono text-[#CBD5E1]">0x0A01</code>) with
+            atomically via ML-DSA-87 (<code className="font-mono text-[#0F172A]">0x0A01</code>) with
             net deltas observable on Chain 9800 EVM.
           </span>
-          <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-[#CBD5E1]">
+          <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-[#0F172A]">
             Desk {shortHex(DEFAULT_DESK_ADDRESS, 6, 4)} · Auditor KEM{' '}
             {shortHex(auditorIdentity.kemKeyHash, 6, 4)}
           </span>

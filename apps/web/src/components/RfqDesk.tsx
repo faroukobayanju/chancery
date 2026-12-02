@@ -311,35 +311,35 @@ export function RfqDesk({
   };
 
   return (
-    <section className="divide-y divide-[#243247] rounded-xl border border-[#243247] bg-[#0F172A]">
+    <section className="divide-y divide-[#E2E8F0] rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
       {/* Header + Active Room Telemetry */}
       <div className="space-y-3 p-5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <Lock className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.5} />
-              <h2 className="font-sans text-[15px] font-semibold tracking-[-0.015em] text-[#F1F5F9]">
+              <Lock className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.75} />
+              <h2 className="font-display text-[15px] font-semibold tracking-[-0.015em] text-[#0F172A]">
                 Sealed Bilateral Dark RFQ Desk
               </h2>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-xs font-medium ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs font-medium ${
                   relayMode === 'live'
-                    ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
-                    : 'border-[#FFB347]/40 bg-[#261A08] text-[#FFB347]'
+                    ? 'border-[#99F6E4] bg-[#ECFDF5] text-[#0F766E]'
+                    : 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
                 }`}
               >
-                <Radio className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
                 {relayMode === 'live' ? 'Live Relay' : 'Local PQC Sandbox'}
               </span>
             </div>
-            <p className="mt-1 max-w-[68ch] text-xs leading-relaxed text-[#94A3B8]">
+            <p className="mt-1 max-w-[68ch] text-xs leading-relaxed text-[#475569]">
               RFQs seal to selected Makers via ML-KEM-1024 + X25519 while competing quotes remain
               cryptographically blind.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="rounded-md border border-[#243247] bg-[#162033] px-2.5 py-1 font-mono text-xs text-[#CBD5E1]">
+            <span className="rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-3 py-1 font-mono text-xs font-medium text-[#0F172A]">
               {roomId === 0n ? 'Open Room 0' : `RWA Room 1 · ep ${roomEpoch.toString()}`}
             </span>
           </div>
@@ -347,29 +347,29 @@ export function RfqDesk({
 
         {/* Institutional Room 1 Telemetry Strip */}
         {roomId === 1n && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1C9BB8]/40 bg-[#0D2B36] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] px-4 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#F1F5F9]">
-                <ShieldCheck className="h-4 w-4 text-[#1C9BB8]" strokeWidth={1.5} />
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0B3D2E]">
+                <ShieldCheck className="h-4 w-4 text-[#0F766E]" strokeWidth={1.75} />
                 RWA Gating Active
               </span>
-              <span className="font-mono text-xs text-[#BAE6FD]">
-                roomEpoch: <strong className="text-[#F1F5F9]">{roomEpoch.toString()}</strong>
+              <span className="font-mono text-xs text-[#0F766E]">
+                roomEpoch: <strong className="text-[#0B3D2E]">{roomEpoch.toString()}</strong>
               </span>
-              <span className="font-mono text-xs text-[#BAE6FD]">
+              <span className="font-mono text-xs text-[#0F766E]">
                 Auditor KEM:{' '}
-                <strong className="text-[#F1F5F9]">{shortHex(auditorKemKeyHash, 6, 4)}</strong>
+                <strong className="text-[#0B3D2E]">{shortHex(auditorKemKeyHash, 6, 4)}</strong>
               </span>
-              <span className="font-mono text-xs text-[#BAE6FD]">
+              <span className="font-mono text-xs text-[#0F766E]">
                 0x0A02:{' '}
-                <strong className={pqcStatus?.registered ? 'text-[#34D399]' : 'text-[#FFB347]'}>
+                <strong className={pqcStatus?.registered ? 'text-[#0F766E]' : 'text-[#B45309]'}>
                   {pqcStatus?.registered ? 'Ready' : 'Sandbox / Unregistered'}
                 </strong>
               </span>
               {roomInfo && (
-                <span className="font-mono text-xs text-[#BAE6FD]">
+                <span className="font-mono text-xs text-[#0F766E]">
                   Member:{' '}
-                  <strong className="text-[#F1F5F9]">
+                  <strong className="text-[#0B3D2E]">
                     {roomInfo.takerIsMember ? 'Allowlisted' : 'Not on Allowlist'}
                   </strong>
                 </span>
@@ -379,7 +379,7 @@ export function RfqDesk({
             <button
               type="button"
               onClick={() => onChangeRoom(0n)}
-              className="min-h-[32px] rounded-md border border-[#1C9BB8]/40 bg-[#0F172A] px-2.5 py-1 text-xs font-medium text-[#BAE6FD] transition-colors hover:border-[#1C9BB8] hover:text-[#F1F5F9]"
+              className="min-h-[30px] rounded-full border border-[#99F6E4] bg-white px-3 py-1 text-xs font-medium text-[#0F766E] transition-colors hover:bg-[#ECFDF5]"
             >
               Switch to Room 0
             </button>
@@ -390,7 +390,7 @@ export function RfqDesk({
       {/* RFQ Composition Form */}
       <form onSubmit={handleBroadcastClick} className="space-y-5 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[13px] font-semibold text-[#F1F5F9]">Configure Sealed RFQ</h3>
+          <h3 className="text-[13px] font-semibold text-[#0F172A]">Configure Sealed RFQ</h3>
           <div className="flex flex-wrap gap-1.5">
             {QUICK_PAIRS.map((preset) => (
               <button
@@ -401,7 +401,7 @@ export function RfqDesk({
                   setMakerTokenSymbol(preset.receive);
                   setAmountInput(preset.size);
                 }}
-                className="min-h-[36px] rounded-lg border border-[#243247] bg-[#162033] px-2.5 py-1.5 font-mono text-xs text-[#CBD5E1] transition-colors hover:border-[#475569] hover:text-[#F1F5F9]"
+                className="min-h-[32px] rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-3 py-1 font-mono text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
               >
                 {preset.size} {preset.pay} → {preset.receive}
               </button>
@@ -410,11 +410,11 @@ export function RfqDesk({
         </div>
 
         {/* Unified Pay / Swap / Receive Bar */}
-        <div className="-mx-5 grid grid-cols-1 divide-y divide-[#243247] border-y border-[#243247] bg-[#162033] md:grid-cols-[1fr_auto_1fr] md:divide-x md:divide-y-0">
+        <div className="-mx-5 grid grid-cols-1 divide-y divide-[#E2E8F0] border-y border-[#E2E8F0] bg-[#F1F5F9] md:grid-cols-[1fr_auto_1fr] md:divide-x md:divide-y-0">
           <div className="px-5 py-3.5">
-            <div className="flex items-center justify-between text-xs text-[#94A3B8]">
-              <span>You Pay (Taker Size)</span>
-              <span className="font-mono text-[#CBD5E1]">
+            <div className="flex items-center justify-between text-xs text-[#475569]">
+              <span className="font-medium">You Pay (Taker Size)</span>
+              <span className="font-mono text-[#0F172A]">
                 {getTokenBySymbol(takerTokenSymbol).name}
               </span>
             </div>
@@ -423,7 +423,7 @@ export function RfqDesk({
                 aria-label="Pay Token"
                 value={takerTokenSymbol}
                 onChange={(e) => setTakerTokenSymbol(e.target.value as TokenSymbol)}
-                className="min-h-[40px] w-28 rounded-lg border border-[#243247] bg-[#0C0D0D] px-2.5 py-2 font-mono text-xs font-semibold text-[#F1F5F9] focus:border-[#475569] focus:outline-none"
+                className="min-h-[40px] w-28 rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-2 font-mono text-xs font-semibold text-[#0C0D0D] focus:border-[#0F172A] focus:outline-none"
               >
                 {TOKEN_LIST.map((t) => (
                   <option key={t.symbol} value={t.symbol}>
@@ -436,7 +436,7 @@ export function RfqDesk({
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
                 placeholder="Block size"
-                className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#243247] bg-[#0C0D0D] px-3 py-2 font-mono text-sm font-semibold text-[#F1F5F9] tabular-nums placeholder:text-[#94A3B8] focus:border-[#475569] focus:outline-none"
+                className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-sm font-semibold text-[#0C0D0D] tabular-nums placeholder:text-[#64748B] focus:border-[#0F172A] focus:outline-none"
               />
             </div>
           </div>
@@ -447,16 +447,16 @@ export function RfqDesk({
               onClick={handleSwapDirection}
               title="Swap trade direction"
               aria-label="Swap trade direction"
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#243247] bg-[#0F172A] text-[#CBD5E1] transition-colors hover:border-[#475569] hover:text-[#F1F5F9]"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
             >
-              <ArrowRightLeft className="h-4 w-4" strokeWidth={1.5} />
+              <ArrowRightLeft className="h-4 w-4" strokeWidth={1.75} />
             </button>
           </div>
 
           <div className="px-5 py-3.5">
-            <div className="flex items-center justify-between text-xs text-[#94A3B8]">
-              <span>You Receive (Quote Asset)</span>
-              <span className="font-mono text-[#CBD5E1]">
+            <div className="flex items-center justify-between text-xs text-[#475569]">
+              <span className="font-medium">You Receive (Quote Asset)</span>
+              <span className="font-mono text-[#0F172A]">
                 {getTokenBySymbol(makerTokenSymbol).name}
               </span>
             </div>
@@ -465,7 +465,7 @@ export function RfqDesk({
                 aria-label="Receive Token"
                 value={makerTokenSymbol}
                 onChange={(e) => setMakerTokenSymbol(e.target.value as TokenSymbol)}
-                className="min-h-[40px] w-28 rounded-lg border border-[#243247] bg-[#0C0D0D] px-2.5 py-2 font-mono text-xs font-semibold text-[#F1F5F9] focus:border-[#475569] focus:outline-none"
+                className="min-h-[40px] w-28 rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-2 font-mono text-xs font-semibold text-[#0C0D0D] focus:border-[#0F172A] focus:outline-none"
               >
                 {TOKEN_LIST.map((t) => (
                   <option key={t.symbol} value={t.symbol}>
@@ -473,7 +473,7 @@ export function RfqDesk({
                   </option>
                 ))}
               </select>
-              <div className="flex min-h-[40px] flex-1 items-center rounded-lg border border-[#243247] bg-[#0C0D0D]/70 px-3 py-2 font-mono text-xs text-[#94A3B8]">
+              <div className="flex min-h-[40px] flex-1 items-center rounded-xl border border-[#CBD5E1] bg-white/75 px-3 py-2 font-mono text-xs text-[#475569]">
                 Competitive sealed bids
               </div>
             </div>
@@ -481,7 +481,7 @@ export function RfqDesk({
         </div>
 
         {sameTokenError && (
-          <p className="text-xs font-medium text-[#FF6B4A]">
+          <p className="text-xs font-medium text-[#A10E0E]">
             Pay token and receive token must differ.
           </p>
         )}
@@ -489,8 +489,8 @@ export function RfqDesk({
         {/* Invited Maker Recipients */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[13px] font-semibold text-[#F1F5F9]">Invited Maker Desks</h3>
-            <span className="font-mono text-xs tabular-nums text-[#94A3B8]">
+            <h3 className="text-[13px] font-semibold text-[#0F172A]">Invited Maker Desks</h3>
+            <span className="font-mono text-xs tabular-nums text-[#475569]">
               ML-KEM-1024 · {selectedMakerAddresses.length}/{makers.length} selected
             </span>
           </div>
@@ -508,10 +508,10 @@ export function RfqDesk({
               return (
                 <label
                   key={maker.makerAddress}
-                  className={`flex min-h-[68px] cursor-pointer flex-col justify-between rounded-lg border p-3 transition-colors ${
+                  className={`flex min-h-[68px] cursor-pointer flex-col justify-between rounded-xl border p-3 transition-colors ${
                     isChecked
-                      ? 'border-[#0F766E] bg-[#0B3D2E]'
-                      : 'border-[#243247] bg-[#162033] hover:border-[#475569]'
+                      ? 'border-[#99F6E4] bg-[#F0FDFA]'
+                      : 'border-[#CBD5E1] bg-[#F1F5F9] hover:border-[#94A3B8]'
                   } ${!supportsRoom ? 'opacity-50' : ''}`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -520,33 +520,25 @@ export function RfqDesk({
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => onToggleMaker(lower)}
-                        className="h-4 w-4 rounded border-[#475569] bg-[#0C0D0D] accent-[#FF4D1C]"
+                        className="h-4 w-4 rounded border-[#CBD5E1] bg-white accent-[#0F766E]"
                       />
-                      <span className="text-xs font-semibold text-[#F1F5F9]">
+                      <span className="text-xs font-semibold text-[#0C0D0D]">
                         {maker.deskName}
                       </span>
                     </div>
                     {isVanguardPulled && (
-                      <span className="rounded-md border border-[#A10E0E] bg-[#3A0A0A] px-1.5 py-0.5 font-mono text-xs font-semibold text-[#FF6B4A]">
+                      <span className="rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2 py-0.5 font-mono text-xs font-semibold text-[#A10E0E]">
                         Pulled
                       </span>
                     )}
                   </div>
                   <div
                     className={`mt-2.5 flex flex-wrap items-center justify-between gap-1 font-mono text-xs ${
-                      isChecked ? 'text-[#A7F3D0]' : 'text-[#CBD5E1]'
+                      isChecked ? 'text-[#0F766E]' : 'text-[#475569]'
                     }`}
                   >
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 ${
-                        isChecked
-                          ? 'bg-[#07291E] text-[#34D399]'
-                          : 'bg-[#0C0D0D]/80 text-[#1C9BB8]'
-                      }`}
-                    >
-                      KEM {shortHex(maker.kemKeyHash, 5, 4)}
-                    </span>
-                    <span className="tabular-nums">
+                    <span className="font-medium">KEM {shortHex(maker.kemKeyHash, 5, 4)}</span>
+                    <span className="tabular-nums text-[#0F172A]">
                       {maker.maxNotionalUsd
                         ? `≤$${(maker.maxNotionalUsd / 1000).toLocaleString()}k`
                         : 'Open Cap'}
@@ -569,9 +561,9 @@ export function RfqDesk({
               !parsedAmount ||
               selectedMakerAddresses.length === 0
             }
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-[#FF4D1C] px-4 py-2.5 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#243247] disabled:bg-[#162033] disabled:text-[#94A3B8]"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[#FF4D1C] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#CBD5E1] disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
           >
-            <Lock className="h-4 w-4" strokeWidth={1.5} />
+            <Lock className="h-4 w-4" strokeWidth={1.75} />
             {isSealingRfq
               ? 'Sealing ML-KEM-1024 Envelope & Awaiting Blind Quotes...'
               : 'Seal & Broadcast Dark RFQ (ML-KEM-1024)'}
@@ -581,9 +573,9 @@ export function RfqDesk({
             type="button"
             disabled={isSlashing || !activeAddress || sameTokenError || vanguardPulled}
             onClick={handleRogueTestClick}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#A10E0E] bg-[#3A0A0A] px-4 py-2.5 text-xs font-semibold text-[#FF6B4A] transition-colors hover:bg-[#4D1010] disabled:cursor-not-allowed disabled:border-[#243247] disabled:bg-[#162033] disabled:text-[#94A3B8]"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#FECACA] bg-[#FEF2F2] px-5 py-2.5 text-xs font-semibold text-[#A10E0E] transition-colors hover:bg-[#FEE2E2] disabled:cursor-not-allowed disabled:border-[#CBD5E1] disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
           >
-            <Flame className="h-4 w-4" strokeWidth={1.5} />
+            <Flame className="h-4 w-4" strokeWidth={1.75} />
             {isSlashing
               ? 'Slashing Bond...'
               : vanguardPulled
@@ -593,14 +585,14 @@ export function RfqDesk({
         </div>
 
         {!activeAddress && (
-          <p className="text-xs text-[#FFB347]">
+          <p className="text-xs font-medium text-[#B45309]">
             Activate the 1-Click Demo Taker Session or connect QoreX Wallet to seal and broadcast RFQs.
           </p>
         )}
 
         {deskError && (
-          <div className="flex items-start gap-2 rounded-lg border border-[#A10E0E] bg-[#3A0A0A] px-3.5 py-2.5 text-xs text-[#FF6B4A]">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.5} />
+          <div className="flex items-start gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#A10E0E]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
             <span>{deskError}</span>
           </div>
         )}
@@ -610,25 +602,25 @@ export function RfqDesk({
       <div className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h3 className="text-[13px] font-semibold text-[#F1F5F9]">
+            <h3 className="text-[13px] font-semibold text-[#0F172A]">
               Decrypted Blind Quotes ({rankedQuotes.length})
             </h3>
-            <span className="text-xs font-medium text-[#34D399]">
+            <span className="text-xs font-medium text-[#0F766E]">
               Ranked by best effective price
             </span>
           </div>
           {sessionMode === 'demo' && (
-            <span className="font-mono text-xs text-[#1C9BB8]">Demo signer active</span>
+            <span className="font-mono text-xs font-medium text-[#0F766E]">Demo signer active</span>
           )}
         </div>
 
         {rankedQuotes.length === 0 ? (
-          <div className="rounded-lg bg-[#162033] p-5 text-center text-xs leading-relaxed text-[#94A3B8]">
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-5 text-center text-xs leading-relaxed text-[#475569]">
             Broadcast a sealed RFQ above to receive ML-DSA-87 signed, ML-KEM-1024 sealed blind
             quotes from competing desks.
           </div>
         ) : (
-          <div className="-mx-5 divide-y divide-[#243247] border-y border-[#243247] bg-[#162033]/50">
+          <div className="-mx-5 divide-y divide-[#E2E8F0] border-y border-[#E2E8F0] bg-white">
             {rankedQuotes.map((entry, idx) => {
               const q = entry.verified.quote;
               const makerCfg = getTokenByAddress(q.makerToken);
@@ -665,10 +657,10 @@ export function RfqDesk({
                   key={entry.id}
                   className={`flex flex-col gap-3 px-5 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                     isConsumed || isExpired
-                      ? 'bg-[#0C0D0D]/50 opacity-70'
+                      ? 'bg-[#F8FAFC] opacity-65'
                       : isSelected
-                        ? 'bg-[#0B3D2E]/55'
-                        : 'hover:bg-[#162033]'
+                        ? 'bg-[#F0FDFA]'
+                        : 'hover:bg-[#F8FAFC]'
                   }`}
                 >
                   <button
@@ -679,63 +671,69 @@ export function RfqDesk({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         {isBest && (
-                          <span className="rounded-md bg-[#FF4D1C] px-2 py-0.5 font-mono text-xs font-semibold text-[#0C0D0D]">
+                          <span className="rounded-full bg-[#0C0D0D] px-2.5 py-0.5 font-mono text-xs font-semibold text-white">
                             #1 Best
                           </span>
                         )}
                         {isConsumed && (
-                          <span className="rounded-md border border-[#475569] bg-[#162033] px-2 py-0.5 font-mono text-xs text-[#CBD5E1]">
+                          <span className="rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-2.5 py-0.5 font-mono text-xs text-[#475569]">
                             Consumed
                           </span>
                         )}
                         {!isConsumed && isExpired && (
-                          <span className="rounded-md border border-[#A10E0E] bg-[#3A0A0A] px-2 py-0.5 font-mono text-xs font-medium text-[#FF6B4A]">
+                          <span className="rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-0.5 font-mono text-xs font-medium text-[#A10E0E]">
                             Expired
                           </span>
                         )}
-                        <span className="text-sm font-semibold text-[#F1F5F9]">
+                        <span className="text-sm font-semibold text-[#0C0D0D]">
                           {entry.deskName}
                         </span>
-                        <span className="font-mono text-xs text-[#94A3B8]">
+                        <span className="font-mono text-xs text-[#64748B]">
                           {shortHex(q.maker, 5, 4)}
                         </span>
-                        <span className="inline-flex items-center gap-1 rounded-md border border-[#0F766E] bg-[#0B3D2E] px-2 py-0.5 font-mono text-xs text-[#34D399]">
-                          <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#99F6E4] bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-xs font-medium text-[#0F766E]">
+                          <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                           ML-DSA-87
                         </span>
-                        <span className="rounded-md border border-[#243247] bg-[#0F172A] px-2 py-0.5 font-mono text-xs text-[#1C9BB8]">
+                        <span className="rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-2.5 py-0.5 font-mono text-xs text-[#475569]">
                           invGrp #{q.inventoryGroupId.toString()}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-3 font-mono text-xs tabular-nums">
-                        <span className="inline-flex items-center gap-1 text-[#CBD5E1]">
-                          <Clock className="h-3.5 w-3.5 text-[#FFB347]" strokeWidth={1.5} />
-                          <span className={ttlRemaining <= 20 ? 'text-[#FF6B4A]' : 'text-[#F1F5F9]'}>
+                        <span className="inline-flex items-center gap-1 text-[#475569]">
+                          <Clock className="h-3.5 w-3.5 text-[#B45309]" strokeWidth={1.75} />
+                          <span
+                            className={
+                              ttlRemaining <= 20
+                                ? 'font-semibold text-[#A10E0E]'
+                                : 'font-medium text-[#0F172A]'
+                            }
+                          >
                             {ttlRemaining}s
                           </span>
                         </span>
-                        <span className="text-sm font-semibold text-[#34D399]">
+                        <span className="text-sm font-semibold text-[#0F766E]">
                           {effPrice}{' '}
-                          <span className="text-xs font-normal text-[#CBD5E1]">
+                          <span className="text-xs font-normal text-[#475569]">
                             {makerCfg?.symbol ?? 'TOK'}/{takerCfg?.symbol ?? 'TOK'}
                           </span>
                         </span>
                       </div>
                     </div>
 
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums text-[#CBD5E1]">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums text-[#475569]">
                       <span>
                         Receive{' '}
-                        <strong className="font-semibold text-[#F1F5F9]">
+                        <strong className="font-semibold text-[#0C0D0D]">
                           {formatTokenAmount(q.makerAmount, makerDec, 4)} {makerCfg?.symbol ?? ''}
                         </strong>{' '}
                         for{' '}
-                        <strong className="font-semibold text-[#F1F5F9]">
+                        <strong className="font-semibold text-[#0C0D0D]">
                           {formatTokenAmount(q.takerAmount, takerDec, 4)} {takerCfg?.symbol ?? ''}
                         </strong>
                       </span>
-                      <span className="text-[#94A3B8]">
+                      <span className="text-[#64748B]">
                         qHash {shortHex(entry.verified.quoteHash, 6, 4)}
                       </span>
                     </div>
@@ -755,20 +753,20 @@ export function RfqDesk({
                               ? 'Same Maker and Room required for bilateral netting'
                               : 'Add quote to bilateral Netted Batch'
                       }
-                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
                         alreadyQueued
-                          ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
-                          : 'border-[#475569] bg-[#0F172A] text-[#F1F5F9] hover:border-[#64748B] hover:bg-[#1E2B42] disabled:cursor-not-allowed disabled:opacity-40'
+                          ? 'border-[#99F6E4] bg-[#ECFDF5] text-[#0F766E]'
+                          : 'border-[#CBD5E1] bg-[#F1F5F9] text-[#0F172A] hover:bg-[#E2E8F0] disabled:cursor-not-allowed disabled:opacity-50'
                       }`}
                     >
                       {alreadyQueued ? (
                         <>
-                          <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                           Queued
                         </>
                       ) : (
                         <>
-                          <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
                           Queue
                         </>
                       )}
@@ -786,60 +784,60 @@ export function RfqDesk({
         <div className="space-y-4 p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h3 className="text-[13px] font-semibold text-[#F1F5F9]">Settlement Mode</h3>
-              <p className="mt-0.5 text-xs text-[#94A3B8]">
+              <h3 className="text-[13px] font-semibold text-[#0F172A]">Settlement Mode</h3>
+              <p className="mt-0.5 text-xs text-[#475569]">
                 Choose atomic DvP, time-spaced stealth tranches, or dual-signed netted epoch
                 clearing.
               </p>
             </div>
 
-            <div className="inline-flex flex-wrap gap-1 rounded-lg border border-[#243247] bg-[#0C0D0D] p-1">
+            <div className="inline-flex flex-wrap gap-1 rounded-full border border-[#E2E8F0] bg-[#F1F5F9] p-1">
               <button
                 type="button"
                 onClick={() => setSettlementMode('instant')}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
                   settlementMode === 'instant'
-                    ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
-                    : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
+                    ? 'border-[#CBD5E1] bg-white text-[#0C0D0D] shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                    : 'border-transparent text-[#475569] hover:text-[#0C0D0D]'
                 }`}
               >
                 <Zap
-                  className={`h-4 w-4 ${settlementMode === 'instant' ? 'text-[#FF4D1C]' : 'text-current'}`}
-                  strokeWidth={1.5}
+                  className={`h-3.5 w-3.5 ${settlementMode === 'instant' ? 'text-[#FF4D1C]' : 'text-current'}`}
+                  strokeWidth={1.75}
                 />
                 Instant DvP
               </button>
               <button
                 type="button"
                 onClick={() => setSettlementMode('tranche')}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
                   settlementMode === 'tranche'
-                    ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
-                    : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
+                    ? 'border-[#CBD5E1] bg-white text-[#0C0D0D] shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                    : 'border-transparent text-[#475569] hover:text-[#0C0D0D]'
                 }`}
               >
                 <Layers
-                  className={`h-4 w-4 ${settlementMode === 'tranche' ? 'text-[#34D399]' : 'text-current'}`}
-                  strokeWidth={1.5}
+                  className={`h-3.5 w-3.5 ${settlementMode === 'tranche' ? 'text-[#0F766E]' : 'text-current'}`}
+                  strokeWidth={1.75}
                 />
                 Split Tranche
               </button>
               <button
                 type="button"
                 onClick={() => setSettlementMode('netted')}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
                   settlementMode === 'netted'
-                    ? 'border-[#475569] bg-[#162033] text-[#F1F5F9]'
-                    : 'border-transparent text-[#94A3B8] hover:text-[#F1F5F9]'
+                    ? 'border-[#CBD5E1] bg-white text-[#0C0D0D] shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                    : 'border-transparent text-[#475569] hover:text-[#0C0D0D]'
                 }`}
               >
                 <GitMerge
-                  className={`h-4 w-4 ${settlementMode === 'netted' ? 'text-[#1C9BB8]' : 'text-current'}`}
-                  strokeWidth={1.5}
+                  className={`h-3.5 w-3.5 ${settlementMode === 'netted' ? 'text-[#0F766E]' : 'text-current'}`}
+                  strokeWidth={1.75}
                 />
                 Netted Batch
                 {nettingQueue.length > 0 && (
-                  <span className="rounded-md bg-[#FF4D1C] px-1.5 py-0.5 font-mono text-xs font-semibold text-[#0C0D0D]">
+                  <span className="rounded-full bg-[#0C0D0D] px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
                     {nettingQueue.length}
                   </span>
                 )}
@@ -858,9 +856,9 @@ export function RfqDesk({
                     consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
                   }
                   onClick={() => onExecuteAtomicDvp(selectedQuote)}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#FF4D1C] px-4 py-2.5 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#243247] disabled:bg-[#162033] disabled:text-[#94A3B8]"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#FF4D1C] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#CBD5E1] disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
                 >
-                  <Zap className="h-4 w-4" strokeWidth={1.5} />
+                  <Zap className="h-4 w-4" strokeWidth={1.75} />
                   {isSettling
                     ? 'Anchoring Audit Bundle & Executing Atomic DvP...'
                     : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
@@ -870,18 +868,18 @@ export function RfqDesk({
                         : `Execute Atomic DvP with ${selectedQuote.deskName}`}
                 </button>
                 {selectedQuoteExpired && (
-                  <p className="text-xs text-[#FFB347]">
+                  <p className="text-xs font-medium text-[#B45309]">
                     Selected quote TTL expired. Broadcast a fresh RFQ above before settling.
                   </p>
                 )}
               </div>
             ) : (
-              <p className="text-xs leading-relaxed text-[#94A3B8]">
+              <p className="text-xs leading-relaxed text-[#475569]">
                 Broadcast a sealed RFQ above and select a quote to execute Instant DvP, or switch to{' '}
                 <button
                   type="button"
                   onClick={() => setSettlementMode('netted')}
-                  className="font-semibold text-[#1C9BB8] underline underline-offset-2 hover:text-[#F1F5F9]"
+                  className="font-semibold text-[#0F766E] underline underline-offset-2 hover:text-[#0C0D0D]"
                 >
                   Netted Batch
                 </button>{' '}
@@ -890,12 +888,12 @@ export function RfqDesk({
             )
           ) : settlementMode === 'netted' ? (
             <div className="space-y-3">
-              <div className="flex flex-col gap-3 rounded-lg border border-[#243247] bg-[#162033] p-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-col gap-3 rounded-xl border border-[#CBD5E1] bg-[#F1F5F9] p-4 lg:flex-row lg:items-center lg:justify-between">
                 <div className="space-y-1">
-                  <div className="text-xs font-semibold text-[#F1F5F9]">
+                  <div className="text-xs font-semibold text-[#0F172A]">
                     Bilateral Multi-Fill Netted Epoch Queue ({nettingQueue.length} / 64)
                   </div>
-                  <p className="font-mono text-xs text-[#CBD5E1]">
+                  <p className="font-mono text-xs text-[#475569]">
                     {nettingCalculation
                       ? `${nettingCalculation.fillCount} fills (${nettingCalculation.grossLegCount} gross legs) → ${nettingCalculation.netDeltaCount} net delta${nettingCalculation.netDeltaCount === 1 ? '' : 's'} · 0 fill prices in calldata`
                       : 'Queue 2+ quotes from the same Maker or stage 3 offsetting fills.'}
@@ -915,9 +913,9 @@ export function RfqDesk({
                         )
                       }
                       onClick={() => onQueueQuoteForNetting(selectedQuote)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#475569] bg-[#0F172A] px-3 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E2E8F0] disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <Plus className="h-4 w-4" strokeWidth={1.5} />
+                      <Plus className="h-4 w-4" strokeWidth={1.75} />
                       {selectedQuoteExpired ? 'Selected Quote Expired' : 'Queue Selected Quote'}
                     </button>
                   )}
@@ -925,9 +923,9 @@ export function RfqDesk({
                     type="button"
                     disabled={!activeAddress || isStagingNettingSample}
                     onClick={() => void onStageOffsettingSample()}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#0F766E] bg-[#0B3D2E] px-3 py-2 text-xs font-semibold text-[#34D399] transition-colors hover:bg-[#0F4D3A] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#99F6E4] bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#D1FAE5] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <Zap className="h-4 w-4" strokeWidth={1.5} />
+                    <Zap className="h-4 w-4" strokeWidth={1.75} />
                     {isStagingNettingSample
                       ? 'Staging 3 Fills...'
                       : 'Stage 3 Offsetting Fills (+10 / -6 / +2 fETH)'}
@@ -938,9 +936,9 @@ export function RfqDesk({
               <button
                 type="button"
                 onClick={onOpenNettingDrawer}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#FF4D1C] px-4 py-2.5 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11]"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#0C0D0D] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E293B]"
               >
-                <GitMerge className="h-4 w-4" strokeWidth={1.5} />
+                <GitMerge className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.75} />
                 Open Netted Epoch Clearing Drawer ({nettingQueue.length} Queued)
               </button>
             </div>
@@ -949,17 +947,17 @@ export function RfqDesk({
               {/* Tranche Count + Randomize */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-[#CBD5E1]">Tranches (2–5)</span>
+                  <span className="text-xs font-medium text-[#475569]">Tranches (2–5)</span>
                   <div className="flex gap-1">
                     {[2, 3, 4, 5].map((cnt) => (
                       <button
                         key={cnt}
                         type="button"
                         onClick={() => handleSetTrancheCount(cnt)}
-                        className={`min-h-[36px] rounded-lg border px-3 py-1 font-mono text-xs transition-colors ${
+                        className={`min-h-[34px] rounded-full border px-3 py-1 font-mono text-xs transition-colors ${
                           chunkBps.length === cnt
-                            ? 'border-[#0F766E] bg-[#0B3D2E] font-semibold text-[#34D399]'
-                            : 'border-[#243247] bg-[#162033] text-[#CBD5E1] hover:border-[#475569] hover:text-[#F1F5F9]'
+                            ? 'border-[#99F6E4] bg-[#ECFDF5] font-semibold text-[#0F766E]'
+                            : 'border-[#CBD5E1] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0C0D0D]'
                         }`}
                       >
                         {cnt}x
@@ -970,8 +968,8 @@ export function RfqDesk({
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span
-                    className={`font-mono text-xs tabular-nums ${
-                      chunkValidation.valid ? 'text-[#34D399]' : 'text-[#FF6B4A]'
+                    className={`font-mono text-xs font-medium tabular-nums ${
+                      chunkValidation.valid ? 'text-[#0F766E]' : 'text-[#A10E0E]'
                     }`}
                   >
                     Sum: {chunkSum.toLocaleString()} / 10,000 bps ({(chunkSum / 100).toFixed(2)}%)
@@ -979,9 +977,9 @@ export function RfqDesk({
                   <button
                     type="button"
                     onClick={handleRandomizeSplit}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#475569] bg-[#162033] px-3 py-1.5 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B]"
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-3.5 py-1 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
                   >
-                    <Shuffle className="h-3.5 w-3.5 text-[#1C9BB8]" strokeWidth={1.5} />
+                    <Shuffle className="h-3.5 w-3.5 text-[#0F766E]" strokeWidth={1.75} />
                     Randomize Split
                   </button>
                 </div>
@@ -996,11 +994,11 @@ export function RfqDesk({
                   return (
                     <div
                       key={idx}
-                      className="rounded-lg border border-[#243247] bg-[#162033] p-3"
+                      className="rounded-xl border border-[#CBD5E1] bg-[#F1F5F9] p-3"
                     >
-                      <div className="flex items-center justify-between font-mono text-xs text-[#94A3B8]">
+                      <div className="flex items-center justify-between font-mono text-xs text-[#475569]">
                         <span>Chunk #{idx + 1}</span>
-                        <span className="text-[#34D399] tabular-nums">
+                        <span className="font-semibold text-[#0F766E] tabular-nums">
                           {(bps / 100).toFixed(1)}%
                         </span>
                       </div>
@@ -1011,11 +1009,11 @@ export function RfqDesk({
                         aria-label={`Chunk ${idx + 1} bps`}
                         value={bps}
                         onChange={(e) => handleUpdateChunkBps(idx, e.target.value)}
-                        className="mt-2 min-h-[40px] w-full rounded-lg border border-[#243247] bg-[#0C0D0D] px-2.5 py-1.5 font-mono text-xs text-[#F1F5F9] tabular-nums focus:border-[#475569] focus:outline-none"
+                        className="mt-2 min-h-[38px] w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0C0D0D] tabular-nums focus:border-[#0F172A] focus:outline-none"
                       />
                       {previewSchedule && (
                         <div className="mt-2 space-y-0.5 font-mono text-xs tabular-nums">
-                          <div className="truncate text-[#34D399]">
+                          <div className="truncate font-medium text-[#0F766E]">
                             +
                             {formatTokenAmount(
                               previewSchedule.makerChunks[idx],
@@ -1024,7 +1022,7 @@ export function RfqDesk({
                             )}{' '}
                             {makerCfg?.symbol ?? ''}
                           </div>
-                          <div className="truncate text-[#CBD5E1]">
+                          <div className="truncate text-[#475569]">
                             -
                             {formatTokenAmount(
                               previewSchedule.takerChunks[idx],
@@ -1041,15 +1039,17 @@ export function RfqDesk({
               </div>
 
               {!chunkValidation.valid && (
-                <p className="font-mono text-xs text-[#FF6B4A]">{chunkValidation.reason}</p>
+                <p className="font-mono text-xs font-medium text-[#A10E0E]">
+                  {chunkValidation.reason}
+                </p>
               )}
 
               {/* Block Interval & Stealth Recipients */}
               <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                <div className="rounded-lg border border-[#243247] bg-[#162033] p-3.5 md:col-span-4">
-                  <div className="flex items-center justify-between text-xs text-[#CBD5E1]">
-                    <span>Min Block Interval</span>
-                    <span className="font-mono text-[#94A3B8]">1–1000 blks</span>
+                <div className="rounded-xl border border-[#CBD5E1] bg-[#F1F5F9] p-3.5 md:col-span-4">
+                  <div className="flex items-center justify-between text-xs text-[#475569]">
+                    <span className="font-medium">Min Block Interval</span>
+                    <span className="font-mono text-[#64748B]">1–1000 blks</span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <input
@@ -1059,7 +1059,7 @@ export function RfqDesk({
                       aria-label="Min Block Interval"
                       value={minBlockIntervalInput}
                       onChange={(e) => setMinBlockIntervalInput(e.target.value)}
-                      className="min-h-[40px] w-20 rounded-lg border border-[#243247] bg-[#0C0D0D] px-2.5 py-1.5 font-mono text-xs text-[#F1F5F9] tabular-nums focus:border-[#475569] focus:outline-none"
+                      className="min-h-[38px] w-20 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0C0D0D] tabular-nums focus:border-[#0F172A] focus:outline-none"
                     />
                     <div className="flex flex-wrap gap-1">
                       {['1', '2', '5', '10'].map((preset) => (
@@ -1067,10 +1067,10 @@ export function RfqDesk({
                           key={preset}
                           type="button"
                           onClick={() => setMinBlockIntervalInput(preset)}
-                          className={`min-h-[36px] rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
+                          className={`min-h-[34px] rounded-full border px-2.5 py-1 font-mono text-xs transition-colors ${
                             minBlockIntervalInput === preset
-                              ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
-                              : 'border-[#243247] bg-[#0C0D0D] text-[#CBD5E1] hover:border-[#475569]'
+                              ? 'border-[#99F6E4] bg-[#ECFDF5] font-semibold text-[#0F766E]'
+                              : 'border-[#CBD5E1] bg-white text-[#475569] hover:bg-[#E2E8F0]'
                           }`}
                         >
                           {preset}b
@@ -1079,16 +1079,18 @@ export function RfqDesk({
                     </div>
                   </div>
                   {!intervalValidation.valid && (
-                    <p className="mt-1.5 font-mono text-xs text-[#FF6B4A]">
+                    <p className="mt-1.5 font-mono text-xs font-medium text-[#A10E0E]">
                       {intervalValidation.reason}
                     </p>
                   )}
                 </div>
 
-                <div className="rounded-lg border border-[#243247] bg-[#162033] p-3.5 md:col-span-8">
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[#CBD5E1]">
-                    <span>Taker Stealth Recipient (Receives Maker Chunks)</span>
-                    <span className="font-mono text-[#94A3B8]">
+                <div className="rounded-xl border border-[#CBD5E1] bg-[#F1F5F9] p-3.5 md:col-span-8">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[#475569]">
+                    <span className="font-medium">
+                      Taker Stealth Recipient (Receives Maker Chunks)
+                    </span>
+                    <span className="font-mono text-[#475569]">
                       Maker → {shortHex(selectedQuote.verified.quote.maker, 5, 4)}
                     </span>
                   </div>
@@ -1103,14 +1105,14 @@ export function RfqDesk({
                         setCopiedStealthKey(false);
                       }}
                       placeholder="0x... Fresh Stealth Recipient Address"
-                      className="min-h-[40px] min-w-[200px] flex-1 rounded-lg border border-[#243247] bg-[#0C0D0D] px-3 py-2 font-mono text-xs text-[#F1F5F9] placeholder:text-[#94A3B8] focus:border-[#475569] focus:outline-none"
+                      className="min-h-[38px] min-w-[200px] flex-1 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs text-[#0C0D0D] placeholder:text-[#64748B] focus:border-[#0F172A] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleGenerateStealth}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#475569] bg-[#0F172A] px-3 py-2 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-[#64748B]"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
                     >
-                      <KeyRound className="h-4 w-4 text-[#FFB347]" strokeWidth={1.5} />
+                      <KeyRound className="h-3.5 w-3.5 text-[#B45309]" strokeWidth={1.75} />
                       Fresh Stealth Address
                     </button>
                     {takerStealthRecipient && (
@@ -1119,12 +1121,12 @@ export function RfqDesk({
                         onClick={handleCopyStealth}
                         title="Copy stealth recipient address"
                         aria-label="Copy stealth recipient address"
-                        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#243247] bg-[#0F172A] text-[#CBD5E1] transition-colors hover:border-[#475569] hover:text-[#F1F5F9]"
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
                       >
                         {copiedStealth ? (
-                          <Check className="h-4 w-4 text-[#34D399]" strokeWidth={1.5} />
+                          <Check className="h-4 w-4 text-[#0F766E]" strokeWidth={1.75} />
                         ) : (
-                          <Copy className="h-4 w-4" strokeWidth={1.5} />
+                          <Copy className="h-4 w-4" strokeWidth={1.75} />
                         )}
                       </button>
                     )}
@@ -1133,25 +1135,25 @@ export function RfqDesk({
               </div>
 
               {generatedStealthKey && (
-                <div className="space-y-2 rounded-lg border border-[#FFB347]/40 bg-[#261A08] p-3.5 text-xs text-[#FDE68A]">
+                <div className="space-y-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-[#FFB347]">
+                    <span className="font-semibold text-[#B45309]">
                       Ephemeral Stealth Tranche Key (RAM only)
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setRevealStealthKey((v) => !v)}
-                        className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[#FFB347]/40 bg-[#0C0D0D]/60 px-2.5 py-1 text-xs font-medium text-[#FDE68A] transition-colors hover:border-[#FFB347]"
+                        className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#FDE68A] bg-white px-2.5 py-1 text-xs font-medium text-[#B45309] transition-colors hover:bg-[#FEF3C7]"
                       >
                         {revealStealthKey ? (
                           <>
-                            <EyeOff className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
                             Hide
                           </>
                         ) : (
                           <>
-                            <Eye className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
                             Reveal Key
                           </>
                         )}
@@ -1159,28 +1161,28 @@ export function RfqDesk({
                       <button
                         type="button"
                         onClick={handleCopyStealthKey}
-                        className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[#FFB347]/40 bg-[#0C0D0D]/60 px-2.5 py-1 text-xs font-medium text-[#FDE68A] transition-colors hover:border-[#FFB347]"
+                        className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#FDE68A] bg-white px-2.5 py-1 text-xs font-medium text-[#B45309] transition-colors hover:bg-[#FEF3C7]"
                       >
                         {copiedStealthKey ? (
                           <>
-                            <Check className="h-3.5 w-3.5 text-[#34D399]" strokeWidth={1.5} />
+                            <Check className="h-3.5 w-3.5 text-[#0F766E]" strokeWidth={1.75} />
                             Copied
                           </>
                         ) : (
                           <>
-                            <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
                             Copy Key
                           </>
                         )}
                       </button>
                     </div>
                   </div>
-                  <div className="break-all rounded-md bg-[#0C0D0D]/80 px-3 py-2 font-mono text-xs text-[#F1F5F9]">
+                  <div className="break-all border-y border-[#FDE68A]/70 bg-white/70 px-3 py-2 font-mono text-xs text-[#0C0D0D]">
                     {revealStealthKey
                       ? generatedStealthKey
                       : `${generatedStealthKey.slice(0, 10)}${'•'.repeat(48)}${generatedStealthKey.slice(-6)}`}
                   </div>
-                  <p className="leading-relaxed text-[#FDE68A]">
+                  <p className="leading-relaxed text-[#B45309]">
                     Save this private key before opening the Tranche Escrow. It exists only in
                     browser RAM and controls the released stealth funds.
                   </p>
@@ -1204,9 +1206,9 @@ export function RfqDesk({
                     takerStealthRecipient: takerStealthRecipient.trim() as Address,
                   })
                 }
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#FF4D1C] px-4 py-2.5 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#243247] disabled:bg-[#162033] disabled:text-[#94A3B8]"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#FF4D1C] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#CBD5E1] disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
               >
-                <Layers className="h-4 w-4" strokeWidth={1.5} />
+                <Layers className="h-4 w-4" strokeWidth={1.75} />
                 {isSettling
                   ? 'Anchoring Audit Bundle & Opening Tranche Escrow...'
                   : consumedQuoteHashes.has(selectedQuote.verified.quoteHash.toLowerCase())
@@ -1218,19 +1220,19 @@ export function RfqDesk({
                         : `Open Split-Tranche Escrow (${chunkBps.length} Chunks) with ${selectedQuote.deskName}`}
               </button>
               {selectedQuoteExpired && (
-                <p className="text-xs text-[#FFB347]">
+                <p className="text-xs font-medium text-[#B45309]">
                   Selected quote TTL expired. Broadcast a fresh RFQ above before opening an escrow.
                 </p>
               )}
             </div>
           ) : (
-            <p className="text-xs leading-relaxed text-[#94A3B8]">
+            <p className="text-xs leading-relaxed text-[#475569]">
               Broadcast a sealed RFQ above and select a quote to configure Instant DvP or
               Split-Tranche Escrow, or switch to{' '}
               <button
                 type="button"
                 onClick={() => setSettlementMode('netted')}
-                className="font-semibold text-[#1C9BB8] underline underline-offset-2 hover:text-[#F1F5F9]"
+                className="font-semibold text-[#0F766E] underline underline-offset-2 hover:text-[#0C0D0D]"
               >
                 Netted Batch
               </button>{' '}
@@ -1245,26 +1247,28 @@ export function RfqDesk({
         <div className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-[#34D399]" strokeWidth={1.5} />
-              <h3 className="text-[13px] font-semibold text-[#F1F5F9]">
+              <Layers className="h-4 w-4 text-[#0F766E]" strokeWidth={1.75} />
+              <h3 className="text-[13px] font-semibold text-[#0F172A]">
                 Split-Tranche Stealth Escrow Schedule ({trancheEscrows.length})
               </h3>
             </div>
-            <div className="flex items-center gap-2.5 font-mono text-xs text-[#CBD5E1]">
-              <span className="tabular-nums">Block #{currentBlockNumber.toString()}</span>
+            <div className="flex items-center gap-2.5 font-mono text-xs text-[#475569]">
+              <span className="tabular-nums font-medium text-[#0F172A]">
+                Block #{currentBlockNumber.toString()}
+              </span>
               <button
                 type="button"
                 onClick={() => void onRefreshBlock()}
                 title="Refresh block height and escrow status"
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#243247] bg-[#162033] px-2.5 py-1 text-xs text-[#CBD5E1] transition-colors hover:border-[#475569] hover:text-[#F1F5F9]"
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-[#F1F5F9] px-3 py-1 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E2E8F0]"
               >
-                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Sync
               </button>
             </div>
           </div>
 
-          <div className="divide-y divide-[#243247]">
+          <div className="divide-y divide-[#E2E8F0]">
             {trancheEscrows.map((escrow) => {
               const total = escrow.makerChunks.length;
               const completed = escrow.releasedCount >= total;
@@ -1286,28 +1290,28 @@ export function RfqDesk({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`rounded-md border px-2 py-0.5 font-mono text-xs font-semibold ${
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${
                           completed
-                            ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
-                            : 'border-[#1C9BB8]/40 bg-[#0D2B36] text-[#7DD3FC]'
+                            ? 'border-[#99F6E4] bg-[#ECFDF5] text-[#0F766E]'
+                            : 'border-[#CBD5E1] bg-[#F1F5F9] text-[#0F172A]'
                         }`}
                       >
                         {escrow.releasedCount}/{total} {completed ? 'Completed' : 'Released'}
                       </span>
-                      <span className="text-xs font-semibold text-[#F1F5F9]">
+                      <span className="text-xs font-semibold text-[#0C0D0D]">
                         {escrow.deskName ?? 'Maker Desk'}
                       </span>
-                      <span className="font-mono text-xs text-[#94A3B8]">
+                      <span className="font-mono text-xs text-[#64748B]">
                         escrow {shortHex(escrow.escrowId, 6, 4)}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-2 font-mono text-xs">
                       <span
-                        className={`rounded-md border px-2 py-0.5 ${
+                        className={`rounded-full border px-2.5 py-0.5 ${
                           escrow.mode === 'onchain'
-                            ? 'border-[#0F766E] bg-[#0B3D2E] text-[#34D399]'
-                            : 'border-[#243247] bg-[#162033] text-[#CBD5E1]'
+                            ? 'border-[#99F6E4] bg-[#ECFDF5] text-[#0F766E]'
+                            : 'border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]'
                         }`}
                       >
                         {escrow.mode === 'onchain' ? 'Chain 9800' : 'Sandbox Escrow'}
@@ -1317,33 +1321,33 @@ export function RfqDesk({
                           href={explorerTxUrl(escrow.openTxHash)}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[#34D399] underline underline-offset-2"
+                          className="inline-flex items-center gap-1 font-medium text-[#0F766E] underline underline-offset-2"
                         >
                           open tx
-                          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
                         </a>
                       )}
                     </div>
                   </div>
 
                   {/* Stealth Address & Totals Telemetry */}
-                  <div className="grid grid-cols-1 divide-y divide-[#243247] overflow-hidden rounded-lg border border-[#243247] bg-[#162033] font-mono text-xs sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                    <div className="p-3">
-                      <div className="font-sans text-xs text-[#94A3B8]">Taker Stealth Recipient</div>
-                      <div className="mt-1 truncate text-[#34D399]">
+                  <div className="-mx-5 grid grid-cols-1 divide-y divide-[#E2E8F0] border-y border-[#E2E8F0] bg-[#F1F5F9] font-mono text-xs sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                    <div className="px-5 py-3">
+                      <div className="font-sans text-xs text-[#475569]">Taker Stealth Recipient</div>
+                      <div className="mt-1 truncate font-semibold text-[#0F766E]">
                         {shortHex(escrow.takerStealthRecipient, 8, 6)}
                       </div>
                     </div>
-                    <div className="p-3">
-                      <div className="font-sans text-xs text-[#94A3B8]">Delivered to Stealth</div>
-                      <div className="mt-1 text-[#F1F5F9] tabular-nums">
+                    <div className="px-5 py-3">
+                      <div className="font-sans text-xs text-[#475569]">Delivered to Stealth</div>
+                      <div className="mt-1 font-semibold text-[#0C0D0D] tabular-nums">
                         {formatTokenAmount(releasedMakerTotal, makerDec, 4)} /{' '}
                         {formatTokenAmount(escrow.netMakerAmount, makerDec, 4)} {makerSym}
                       </div>
                     </div>
-                    <div className="p-3">
-                      <div className="font-sans text-xs text-[#94A3B8]">Block Interval Guard</div>
-                      <div className="mt-1 text-[#1C9BB8] tabular-nums">
+                    <div className="px-5 py-3">
+                      <div className="font-sans text-xs text-[#475569]">Block Interval Guard</div>
+                      <div className="mt-1 font-semibold text-[#0F172A] tabular-nums">
                         {completed
                           ? 'All tranches delivered (0 dust)'
                           : remainingBlocks === 0n
@@ -1368,46 +1372,38 @@ export function RfqDesk({
                       return (
                         <div
                           key={idx}
-                          className={`rounded-lg border p-2.5 font-mono text-xs tabular-nums ${
+                          className={`rounded-xl border p-2.5 font-mono text-xs tabular-nums ${
                             isReleased
-                              ? 'border-[#0F766E] bg-[#0B3D2E] text-[#A7F3D0]'
+                              ? 'border-[#99F6E4] bg-[#ECFDF5] text-[#0F766E]'
                               : isNextReady
-                                ? 'border-[#1C9BB8]/50 bg-[#0D2B36] text-[#BAE6FD]'
-                                : 'border-[#243247] bg-[#162033] text-[#CBD5E1]'
+                                ? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F172A]'
+                                : 'border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="font-semibold text-[#F1F5F9]">
+                            <span className="font-semibold text-[#0C0D0D]">
                               #{idx + 1} ({weightPct})
                             </span>
                             <span
-                              className={`rounded px-1.5 py-0.5 font-sans text-xs font-medium ${
+                              className={`rounded-full px-2 py-0.5 font-sans text-xs font-medium ${
                                 isReleased
-                                  ? 'bg-[#07291E] text-[#34D399]'
+                                  ? 'bg-white text-[#0F766E]'
                                   : isNextReady
-                                    ? 'bg-[#071D26] text-[#7DD3FC]'
-                                    : 'bg-[#0F172A] text-[#94A3B8]'
+                                    ? 'bg-white text-[#0F766E]'
+                                    : 'bg-white text-[#475569]'
                               }`}
                             >
                               {isReleased ? 'Released' : isNextReady ? 'Ready' : 'Locked'}
                             </span>
                           </div>
                           <div
-                            className={`mt-1.5 truncate ${
-                              isReleased ? 'text-[#34D399]' : 'text-[#F1F5F9]'
+                            className={`mt-1.5 truncate font-semibold ${
+                              isReleased ? 'text-[#0F766E]' : 'text-[#0C0D0D]'
                             }`}
                           >
                             +{formatTokenAmount(mChunk, makerDec, 4)} {makerSym}
                           </div>
-                          <div
-                            className={`truncate ${
-                              isReleased
-                                ? 'text-[#A7F3D0]'
-                                : isNextReady
-                                  ? 'text-[#BAE6FD]'
-                                  : 'text-[#94A3B8]'
-                            }`}
-                          >
+                          <div className="truncate text-[#475569]">
                             -{formatTokenAmount(tChunk, takerDec, 4)} {takerSym}
                           </div>
                           {relTxHash && (
@@ -1415,10 +1411,10 @@ export function RfqDesk({
                               href={explorerTxUrl(relTxHash)}
                               target="_blank"
                               rel="noreferrer"
-                              className="mt-1.5 inline-flex items-center gap-1 text-xs text-[#34D399] underline underline-offset-2"
+                              className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#0F766E] underline underline-offset-2"
                             >
                               tx {shortHex(relTxHash, 4, 3)}
-                              <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                              <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
                             </a>
                           )}
                         </div>
@@ -1433,9 +1429,9 @@ export function RfqDesk({
                         type="button"
                         disabled={releasingEscrowId === escrow.escrowId || remainingBlocks > 0n}
                         onClick={() => onReleaseTranche(escrow.escrowId)}
-                        className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-2 rounded-lg bg-[#FF4D1C] px-4 py-2 text-xs font-semibold text-[#0C0D0D] transition-colors hover:bg-[#E03E11] disabled:cursor-not-allowed disabled:border disabled:border-[#243247] disabled:bg-[#162033] disabled:text-[#94A3B8]"
+                        className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-2 rounded-full bg-[#0C0D0D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:border disabled:border-[#CBD5E1] disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
                       >
-                        <Play className="h-4 w-4" strokeWidth={1.5} />
+                        <Play className="h-4 w-4 text-[#FF4D1C]" strokeWidth={1.75} />
                         {releasingEscrowId === escrow.escrowId
                           ? `Releasing Tranche ${escrow.releasedCount + 1}/${total}...`
                           : remainingBlocks > 0n
@@ -1447,9 +1443,9 @@ export function RfqDesk({
                         <button
                           type="button"
                           onClick={() => onAdvanceDemoBlocks(remainingBlocks)}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#FFB347]/40 bg-[#261A08] px-3.5 py-2 font-mono text-xs font-semibold text-[#FFB347] transition-colors hover:border-[#FFB347]"
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-4 py-2 font-mono text-xs font-semibold text-[#B45309] transition-colors hover:bg-[#FEF3C7]"
                         >
-                          <Clock className="h-4 w-4" strokeWidth={1.5} />
+                          <Clock className="h-4 w-4" strokeWidth={1.75} />
                           Advance +{remainingBlocks.toString()} Demo Block
                           {remainingBlocks === 1n ? '' : 's'}
                         </button>
@@ -1467,53 +1463,53 @@ export function RfqDesk({
       {(lastSlashReceipt || vanguardPulled || lastSettledReceipt) && (
         <div className="space-y-3 p-5">
           {(lastSlashReceipt || vanguardPulled) && (
-            <div className="space-y-3 rounded-lg border border-[#A10E0E] bg-[#3A0A0A] p-4 text-[#FFD5CC]">
+            <div className="space-y-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-[#A10E0E]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Flame className="h-4 w-4 text-[#FF6B4A]" strokeWidth={1.5} />
-                  <span className="text-xs font-semibold text-[#FF6B4A]">
+                  <Flame className="h-4 w-4 text-[#A10E0E]" strokeWidth={1.75} />
+                  <span className="text-xs font-semibold text-[#A10E0E]">
                     Rogue Maker Default &amp; 50/50 Bond Slash Guardrail
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => onRestockVanguard(makerTokenSymbol)}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A10E0E] bg-[#240606] px-3 py-1.5 font-mono text-xs text-[#FFD5CC] transition-colors hover:border-[#FF6B4A]"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#FECACA] bg-white px-3.5 py-1 font-mono text-xs font-medium text-[#A10E0E] transition-colors hover:bg-[#FEE2E2]"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
                   Restock Vanguard Desk
                 </button>
               </div>
 
               {lastSlashReceipt && (
-                <div className="grid grid-cols-1 divide-y divide-[#A10E0E]/60 overflow-hidden rounded-lg border border-[#A10E0E]/60 bg-[#240606] font-mono text-xs tabular-nums sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                <div className="grid grid-cols-1 divide-y divide-[#FECACA] border-t border-[#FECACA] pt-3 font-mono text-xs tabular-nums sm:grid-cols-3 sm:divide-x sm:divide-y-0">
                   {(() => {
                     const tokenCfg = getTokenByAddress(lastSlashReceipt.bondToken);
                     const dec = tokenCfg?.decimals ?? 6;
                     const sym = tokenCfg?.symbol ?? 'TOK';
                     return (
                       <>
-                        <div className="p-3">
-                          <div className="font-sans text-xs text-[#FCA5A5]">
+                        <div className="py-1 sm:pr-3">
+                          <div className="font-sans text-xs text-[#A10E0E]">
                             Total Slashed (5% / Bond)
                           </div>
-                          <div className="mt-1 font-semibold text-[#FFB347]">
+                          <div className="mt-1 font-semibold text-[#B45309]">
                             {formatTokenAmount(lastSlashReceipt.slashedAmount, dec, 4)} {sym}
                           </div>
                         </div>
-                        <div className="p-3">
-                          <div className="font-sans text-xs text-[#FCA5A5]">
+                        <div className="py-1 sm:px-3">
+                          <div className="font-sans text-xs text-[#A10E0E]">
                             50% Taker Compensation
                           </div>
-                          <div className="mt-1 font-semibold text-[#34D399]">
+                          <div className="mt-1 font-semibold text-[#0F766E]">
                             +{formatTokenAmount(lastSlashReceipt.takerCompensation, dec, 4)} {sym}
                           </div>
                         </div>
-                        <div className="p-3">
-                          <div className="font-sans text-xs text-[#FCA5A5]">
+                        <div className="py-1 sm:pl-3">
+                          <div className="font-sans text-xs text-[#A10E0E]">
                             50% Treasury Penalty
                           </div>
-                          <div className="mt-1 font-semibold text-[#F1F5F9]">
+                          <div className="mt-1 font-semibold text-[#0C0D0D]">
                             +{formatTokenAmount(lastSlashReceipt.treasuryShare, dec, 4)} {sym}
                           </div>
                         </div>
@@ -1526,16 +1522,16 @@ export function RfqDesk({
           )}
 
           {lastSettledReceipt && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#0F766E] bg-[#0B3D2E] px-4 py-3 text-xs text-[#A7F3D0]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#99F6E4] bg-[#ECFDF5] px-4 py-3 text-xs text-[#0B3D2E]">
               <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" strokeWidth={1.5} />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0F766E]" strokeWidth={1.75} />
                 <span>
                   {lastSettledReceipt.settlementMode === 'tranche'
                     ? 'Opened Split-Tranche Escrow with '
                     : lastSettledReceipt.settlementMode === 'netted'
                       ? 'Settled Netted Epoch Batch with '
                       : 'Settled atomic DvP with '}
-                  <strong className="font-semibold text-[#F1F5F9]">
+                  <strong className="font-semibold text-[#0C0D0D]">
                     {lastSettledReceipt.winningQuote.deskName}
                   </strong>{' '}
                   ·{' '}
@@ -1544,12 +1540,12 @@ export function RfqDesk({
                     : lastSettledReceipt.settlementMode === 'netted'
                       ? 'Batch ID '
                       : 'Trade ID '}
-                  <span className="font-mono text-[#F1F5F9]">
+                  <span className="font-mono font-medium text-[#0C0D0D]">
                     {shortHex(lastSettledReceipt.tradeId, 6, 4)}
                   </span>
                 </span>
               </div>
-              <span className="font-mono text-xs font-medium text-[#34D399]">
+              <span className="font-mono text-xs font-semibold text-[#0F766E]">
                 {lastSettledReceipt.mode === 'onchain' ? 'Chain 9800 TX' : 'Demo PQC Receipt'}
               </span>
             </div>

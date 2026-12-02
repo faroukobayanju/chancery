@@ -22,12 +22,13 @@ export const metadata: Metadata = {
   title: 'Chancery — Post-Quantum Sealed OTC Desk',
   description:
     'Confidential bilateral dark RFQ and atomic DvP settlement on QoreChain Diana (Chain 9800) powered by ML-KEM-1024 QoreSeal and ML-DSA-87 precompile verification.',
+  icons: { icon: '/favicon.svg' },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`dark ${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-[#0C0D0D] text-[#F1F5F9] font-sans antialiased">
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+      <body className="min-h-screen bg-[#F7F8FA] text-[#0C0D0D] font-sans antialiased">
         <Providers>{children}</Providers>
       </body>
     </html>
