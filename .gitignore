@@ -12,3 +12,5 @@ contracts/broadcast/
 .DS_Store
 *.log
 *.tsbuildinfo
+.vercel
+docs/*.mp4

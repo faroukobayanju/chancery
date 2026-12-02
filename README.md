@@ -10,6 +10,7 @@
 
 | Component | What Runs Live & Where the Proof Is |
 |---|---|
+| **Live App (Vercel)** | [`https://chancery-rho.vercel.app`](https://chancery-rho.vercel.app) — connected directly to Chain `9800` contract `0xeEB70e...9540` |
 | **Settlement Contract (`QoreDarkDesk`)** | Deployed at [`0xeEB70eda747159DC88dDF5698DD7E6F098469540`](https://explore.qore.network/address/0xeEB70eda747159DC88dDF5698DD7E6F098469540) (deploy tx [`0xfeffa2...3b75b`](https://explore.qore.network/tx/0xfeffa2fb2ec26a23f10b738d2c7c7676f5b51156a2c643180430ded7b513b75b), Room #1 tx [`0x6ed639...31d4e9`](https://explore.qore.network/tx/0x6ed6399ee0e627346f046275d2b4d9e3bc867caf847d8fa31acc81f36c31d4e9)) |
 | **3 Live Quantum-Ready Maker Desks** | `Atlas`, `Bastion`, and `Vanguard` registered Cosmos `ML-DSA-87` keys (`0x...0a02`), opened EVM windows, bound desk keys, deposited `QOR`, and posted slashable bonds — **15 live on-chain txs** logged in [`docs/evidence/chain-9800-deployment.json`](docs/evidence/chain-9800-deployment.json) |
 | **Post-Quantum Crypto (`ML-KEM-1024` + `ML-DSA-87`)** | Real `@qorechain/qoreseal` multi-recipient envelopes + `@qorechain/qoresign` raw digests verified on-chain via `0x...0a01` (`pqcVerify`) and `0x...0a02` (`pqcKeyStatus`); **78 deterministic tests passing** (`41` Foundry + `37` Vitest) |
