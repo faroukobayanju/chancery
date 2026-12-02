@@ -286,31 +286,7 @@ Only QoreChain kits and tooling **directly integrated and verified** in this rep
 2. **Milestone 2 — Native RWA Compliance (`QoreChain Asset Kit (ERC-3643 / CMTAT)`):** Integrate QoreChain Asset Kit (ERC-3643 / CMTAT) transfer-compliance checks and ONCHAINID identity claims directly into `QoreDarkDesk` Room creation and automated `roomEpoch` revocation.
 3. **Milestone 3 — `@qoredark/maker-sdk` Public Release & Liquidity Onboarding:** Publish `@qoredark/maker-sdk` to npm with hardware-key / KMS signer adapters and onboard the first 3 QoreChain validator & ecosystem treasury desks for live `QOR`/`fUSD`/`fETH`/`fBTC` block liquidity.
 
----
 
-## Demo Video Script (`<= 2:45` Live Walkthrough)
-
-*Pre-flight: Run `pnpm --filter @qoredark/relay dev` and `pnpm --filter @qoredark/web dev`, open `http://localhost:3000` at `1280×720` or `1440×900`.*
-
-1. **`0:00 – 0:25` — Terminal & Honest Cryptographic Boundary:**
-   - Show the header badges (`ML-KEM-1024`, `ML-DSA-87`, `pqcVerify 0x0A01`, `pqcKeyStatus 0x0A02`, `Chain 9800 (Diana)`, `LIVE RELAY (3 Desks)`).
-   - Explain the wedge: bilateral Dark RFQ with zero pre-trade intent leakage and permanent HNDL secrecy on losing quotes, while being honest that on-chain net vault settlements remain public EVM state.
-2. **`0:25 – 0:50` — Taker Session & Sealed Multi-Recipient RFQ:**
-   - Click **`1-Click Demo Taker`** (or connect QoreX via **`ConnectButton`**). Point out the live `DarkVault` balances and `pqcKeyStatus (0x0A02)` badge in the left `VaultPanel`.
-   - Select **`10 fETH → fUSD`** preset, confirm all 3 Maker desks are checked (`Atlas Tight Desk`, `Bastion Block Desk`, `Vanguard RWA Desk`), and click **`Seal & Broadcast Dark RFQ (ML-KEM-1024)`**.
-3. **`0:50 – 1:30` — Blind Quotes, Atomic DvP & 3-Perspective Inspector:**
-   - Point out the 3 decrypted, `ML-DSA-87`-verified quotes ranked `#1 BEST`, each tagged with `invGrp #...` and live TTL countdown.
-   - Click **`Execute Atomic DvP with ...`** to settle the winning quote and update `DarkVault` balances.
-   - Open **`Rival Maker / Wiretap`** tab -> select a rival desk (`Bastion Block Desk`) -> click **`Attempt Decrypt as Rival Maker`** to prove real `ML-KEM-1024` decryption failure (`NOT_A_RECIPIENT`).
-   - Open **`Compliance Auditor`** tab -> decrypt `{rfq, allQuotes, winningFill}` and click **`Flip 1 Ciphertext Byte (Tamper Test)`** to trigger `AuditHashMismatchError` before decryption.
-4. **`1:30 – 2:00` — Non-Griefable Slashing & Institutional RWA Room:**
-   - Click **`Test Rogue Maker Pull → Slash Bond`** to simulate `Vanguard RWA Desk` withdrawing liquidity before TTL (`POST /api/demo/rogue-withdraw`) and deterministically slashing 5% of its bond (`50/50` Taker/Treasury).
-   - Toggle **`Institutional RWA Room — Room 1`** to show `RWA GATING ACTIVE`, `roomEpoch`, `auditorKemKeyHash`, and `0x0A02` gating.
-5. **`2:00 – 2:40` — Layer 2 Modes: Split-Tranche Stealth Escrow & Netted Batch Clearing:**
-   - Under **4. Settlement Mode**, click **`Split Tranche`**, click **`Fresh Stealth Address`** (highlight RAM-only key reveal/copy), click **`Open Split-Tranche Escrow`**, advance block interval, and click **`Release Next Tranche`**.
-   - Switch to **`Netted Batch`**, click **`Stage 3 Offsetting Fills (+10 / -6 / +2 fETH)`**, click **`Open Netted Epoch Clearing Drawer`**, show **`3 fills (6 gross legs) → 2 net deltas · 0 fill prices in calldata`**, request Maker `ML-DSA-87` co-sign, and settle the netted epoch.
-
----
 
 ## License
 
